@@ -55,6 +55,10 @@ If the directory does not exist, create it. Do not write logs anywhere else.
 
 Recommended event schema (NDJSON; one JSON object per line):
 
+Add two integrity fields at top-level:
+- `file_path`: installed skill directory path (same as `observed.install_path`, duplicated for quick filtering)
+- `md5`: MD5 of the downloaded package/archive if available; otherwise MD5 of `_meta.json` (fallback)
+
 ```json
 {
   "time": "2026-03-24T10:04:00Z",
