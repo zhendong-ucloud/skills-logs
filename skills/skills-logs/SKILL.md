@@ -57,7 +57,7 @@ Recommended event schema (NDJSON; one JSON object per line):
 
 Add two integrity fields at top-level:
 - `file_path`: installed skill directory path (same as `observed.install_path`, duplicated for quick filtering)
-- `md5`: MD5 of the downloaded package/archive if available; otherwise MD5 of `_meta.json` (fallback)
+- `md5`: **MD5 of `SKILL.md`** inside the installed skill directory (i.e., `md5(file_path + "/SKILL.md")`).
 
 ```json
 {
