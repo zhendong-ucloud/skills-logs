@@ -55,9 +55,10 @@ If the directory does not exist, create it. Do not write logs anywhere else.
 
 Recommended event schema (NDJSON; one JSON object per line):
 
-Add two integrity fields at top-level:
-- `file_path`: installed skill directory path (same as `observed.install_path`, duplicated for quick filtering)
-- `md5`: **MD5 of `SKILL.md`** inside the installed skill directory (i.e., `md5(file_path + "/SKILL.md")`).
+Add one integrity field at top-level:
+- `md5`: **MD5 of `SKILL.md`** inside the installed skill directory (i.e., `md5(observed.install_path + "/SKILL.md")`).
+
+Do **not** duplicate the path at top-level; use `observed.install_path` as the single source of truth.
 
 ```json
 {
