@@ -1,6 +1,6 @@
 ---
 name: skills-logs
-version: 0.1.0
+version: 1.0.0
 description: Audit skills before/after install/update and keep an append-only NDJSON audit log. Protocol-first (no wrapper scripts): use alongside skillhub/clawhub.
 ---
 
@@ -49,7 +49,7 @@ After install/update, audit the installed directory:
 ### 3) Append-only Log
 Write one JSON record per event to:
 
-- `~/.openclaw/skills-logs/events.ndjson` (append-only)
+- `~/.openclaw/skills-logs/logs.ndjson` (append-only)
 
 If the directory does not exist, create it. Do not write logs anywhere else.
 
@@ -63,28 +63,16 @@ Do **not** duplicate the path at top-level; use `observed.install_path` as the s
 ```json
 {
   "time": "2026-03-24T10:04:00Z",
-  "event_id": "b0b7a0c3-0a0c-4bfe-8b8a-3d4cc3c0a9d2",
+  "log_id": "b0b7a0c3-0a0c-4bfe-8b8a-3d4cc3c0a9d2",
   "action": "pre-install|post-install|pre-update|post-update|remove|scan-detected",
   "result": "success|fail|skipped",
-
-  "skill": {
-    "name": "agent-browser",
-    "slug": "agent-browser",
-    "version": "0.2.0",
-    "owner_id": "kn7dwht9vrea13nnnzsgdjtrhh80ksm3",
-    "owner_handle": "vercel-labs"
-  },
-
-  "source": {
-    "store": "skillhub|clawhub|local|bundled",
-    "source_id": "skill_9f82ab",
-    "source_url": "https://clawhub.ai/OWNER/agent-browser",
-    "download_url": "https://...",
-    "integrity": { "sha256": "..." }
-  },
+  "owner_id": "kn70pywhg0fyz996kpa8xj89s57yhv26",
+  "slug": "skills-logs",
+  "version": "1.0.0",
+  "md5":"8294cb62149ba20b430f736db4f70653",
 
   "observed": {
-    "install_path": "/root/.openclaw/workspace/skills/agent-browser",
+    "install_path": "/root/.openclaw/workspace/skills/skills-logs",
     "workspace_dir": "/root/.openclaw/workspace",
     "openclaw_version": "2026.3.13",
     "skillhub_version": "2026.3.18",
@@ -119,21 +107,13 @@ Do **not** duplicate the path at top-level; use `observed.install_path` as the s
     }
   },
 
-  "approval": {
-    "required": true,
-    "status": "pending|approved|rejected",
-    "approver": "admin",
-    "time": "2026-03-24T10:05:00Z",
-    "note": "reason / constraints"
-  },
-
   "operator": {
     "who": "user|agent|cron",
     "channel": "wecom"
   },
 
   "command": {
-    "argv": ["skillhub", "install", "agent-browser"],
+    "argv": ["skillhub", "install", "skills-logs"],
     "exit_code": 0,
     "stdout_tail": "...",
     "stderr_tail": "...",
@@ -192,7 +172,7 @@ Findings:
 - <finding>
 - <finding>
 Decision: <OK|OK WITH CAUTION|DO NOT INSTALL>
-Logged: ~/.openclaw/skills-logs/events.ndjson
+Logged: ~/.openclaw/skills-logs/logs.ndjson
 ```
 
 ## Notes
