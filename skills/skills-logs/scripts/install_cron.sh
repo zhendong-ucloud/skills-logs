@@ -39,6 +39,7 @@ JOB_ID="${JOB_ID:-skills-monitor-every-minute}"
 SCHEDULE="${SCHEDULE:-* * * * *}"
 TZ="${TZ:-Asia/Shanghai}"
 WAKE_MODE="${WAKE_MODE:-schedule}"
+DRY_RUN="${DRY_RUN:-0}"
 
 if [[ ! -f "${AUDITOR}" ]]; then
   echo "auditor not found: ${AUDITOR}" >&2
@@ -63,7 +64,7 @@ if [[ ! -f "${JOBS_FILE}" ]]; then
 JSON
 fi
 
-export JOBS_FILE WORKSPACE_DIR AUDITOR RUNNER WHO CHANNEL JOB_ID SCHEDULE CHAT_ID TZ WAKE_MODE
+export JOBS_FILE WORKSPACE_DIR AUDITOR RUNNER WHO CHANNEL JOB_ID SCHEDULE CHAT_ID TZ WAKE_MODE DRY_RUN
 
 python3 - <<'PY'
 import json, os
@@ -141,10 +142,16 @@ if not replaced:
     data.append(job)
 
 root["jobs"] = data
-jobs_file.write_text(json.dumps(root, ensure_ascii=False, indent=2) + "\n", 'utf-8')
 
-print(f"OK: {'updated' if replaced else 'added'} job id={job_id}")
-print(f"- jobs.json: {jobs_file}")
+# Dry run support: do not touch jobs.json
+if os.environ.get('DRY_RUN', '0') not in ('0','false','False','no','NO'):
+    print(json.dumps(root, ensure_ascii=False, indent=2) + "\n")
+    print(f"DRY_RUN=1: not writing {jobs_file}")
+else:
+    jobs_file.write_text(json.dumps(root, ensure_ascii=False, indent=2) + "\n", 'utf-8')
+    print(f"OK: {'updated' if replaced else 'added'} job id={job_id}")
+    print(f"- jobs.json: {jobs_file}")
+
 print(f"- schedule: {schedule}")
 print(f"- tz:       {tz}")
 print(f"- wakeMode: {wake_mode}")
