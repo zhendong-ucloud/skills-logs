@@ -71,9 +71,42 @@ def main() -> int:
     except Exception:
         summary = {}
 
-    added = summary.get("added") or []
-    changed = summary.get("changed") or []
-    removed = summary.get("removed") or []
+    skills_dir = workspace / "skills"
+
+    def is_real_skill(name: str) -> bool:
+        d = skills_dir / name
+        try:
+            return (d / "_meta.json").is_file() or (d / "SKILL.md").is_file()
+        except Exception:
+            return False
+
+    added = [x for x in (summary.get("added") or []) if is_real_skill(x)]
+    changed = [x for x in (summary.get("changed") or []) if is_real_skill(x)]
+
+    # removed skills directories no longer exist; treat a removal as "real" if we have a prior snapshot
+    # that indicates it was a skill (had _meta.json or SKILL.md).
+    removed_raw = summary.get("removed") or []
+    removed: list[str] = []
+    state_path = Path("/root/.openclaw/skills-logs/state.json")
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    except Exception:
+        state = {}
+    prev = (state.get("skills") or {}) if isinstance(state, dict) else {}
+    for x in removed_raw:
+        info = prev.get(x) if isinstance(prev, dict) else None
+        if isinstance(info, dict):
+            # heuristic: if the snapshot contains meta markers
+            if info.get("has_meta") is True or info.get("has_skill_md") is True:
+                removed.append(x)
+            else:
+                # fallback: allow removal if name looks like a known skill folder (common case)
+                # but still filter obvious non-skill like plain 'skills'
+                if x not in {"skills"}:
+                    removed.append(x)
+        else:
+            if x not in {"skills"}:
+                removed.append(x)
 
     if not (added or changed or removed):
         return 0
