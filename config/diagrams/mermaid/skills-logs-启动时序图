@@ -1,0 +1,28 @@
+# skills-logs-启动时序图
+
+```mermaid
+flowchart TD
+
+  user["用户"]
+  assistant["助手"]
+  skill["skills-logs skill"]
+  audit["skills_audit.py"]
+  installer["install_cron.sh"]
+  cron["jobs.json / cron"]
+  gateway["Gateway"]
+  watch["watch_and_notify.py"]
+
+  user-->|帮我启动 skills-logs，开启每分钟监控 skills，有变更就推送给我|assistant
+  assistant-->|读取 SKILL.md 和关键脚本|skill
+  assistant-->|执行 init|audit
+  audit-->|初始化 logs.ndjson / state.json|assistant
+  assistant-->|执行 install_cron.sh + CHAT_ID|installer
+  installer-->|写入/更新 jobs.json|cron
+  gateway-->|加载任务并启动调度|cron
+  assistant-->|检查 status / health / logs|gateway
+  cron-->|每分钟触发一次|watch
+  watch-->|执行 scan 做 diff|audit
+  audit-->|返回 added / changed / removed|watch
+  watch-->|有变更时推送通知|user
+
+```

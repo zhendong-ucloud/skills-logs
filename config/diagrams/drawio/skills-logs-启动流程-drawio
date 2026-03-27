@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="Electron" agent="Claude MCP Server" version="1.0.0" pages="1">
+  <diagram name="skills-logs-启动流程-drawio" id="diagram-1">
+    <mxGraphModel dx="1426" dy="840" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="2339" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="root-parent" parent="0" />
+        <mxCell id="1" value="用户提出需求：启动 skills-logs
+每分钟监控 skills
+有变更就推送" style="shape=rect;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2" parent="root-parent" vertex="1">
+          <mxGeometry x="260" y="40" width="260" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="2" value="读取 skills-logs 的 SKILL 文档" style="shape=rect;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2" parent="root-parent" vertex="1">
+          <mxGeometry x="280" y="150" width="220" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="3" value="读取关键脚本
+install_cron.sh
+skills_watch_and_notify.py
+skills_audit.py" style="shape=rect;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2" parent="root-parent" vertex="1">
+          <mxGeometry x="260" y="240" width="260" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="4" value="执行 skills_audit.py init
+初始化 logs.ndjson / state.json" style="shape=rect;fillColor=#fff2cc;strokeColor=#d6b656;strokeWidth=2" parent="root-parent" vertex="1">
+          <mxGeometry x="260" y="360" width="260" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="5" value="执行 install_cron.sh
+写入 /root/.openclaw/cron/jobs.json" style="shape=rect;fillColor=#fff2cc;strokeColor=#d6b656;strokeWidth=2" parent="root-parent" vertex="1">
+          <mxGeometry x="240" y="470" width="300" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="6" value="检查 Gateway / cron / 日志" style="shape=rect;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=2" parent="root-parent" vertex="1">
+          <mxGeometry x="280" y="580" width="220" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="7" value="确认任务已被调度器加载" style="shape=rect;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2" parent="root-parent" vertex="1">
+          <mxGeometry x="80" y="700" width="220" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="8" value="继续排查握手异常" style="shape=rect;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=2" parent="root-parent" vertex="1">
+          <mxGeometry x="500" y="700" width="180" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="9" value="手动执行 watch / scan 验证" style="shape=rect;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2" parent="root-parent" vertex="1">
+          <mxGeometry x="80" y="810" width="220" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="10" value="有变更：推送通知给用户" style="shape=rect;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2" parent="root-parent" vertex="1">
+          <mxGeometry x="-20" y="920" width="220" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="11" value="无变更：静默等待下一轮巡检" style="shape=rect;fillColor=#f5f5f5;strokeColor=#666666;strokeWidth=2" parent="root-parent" vertex="1">
+          <mxGeometry x="240" y="920" width="240" height="60" as="geometry" />
+        </mxCell>        <mxCell id="12" style="html=1;rounded=0;endFill=0;" parent="root-parent" source="1" target="2" edge="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="sourcePoint" />
+            <mxPoint x="0" y="0" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="13" style="html=1;rounded=0;endFill=0;" parent="root-parent" source="2" target="3" edge="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="sourcePoint" />
+            <mxPoint x="0" y="0" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="14" style="html=1;rounded=0;endFill=0;" parent="root-parent" source="3" target="4" edge="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="sourcePoint" />
+            <mxPoint x="0" y="0" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="15" style="html=1;rounded=0;endFill=0;" parent="root-parent" source="4" target="5" edge="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="sourcePoint" />
+            <mxPoint x="0" y="0" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="16" style="html=1;rounded=0;endFill=0;" parent="root-parent" source="5" target="6" edge="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="sourcePoint" />
+            <mxPoint x="0" y="0" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="17" value="已加载" style="html=1;rounded=0;endFill=0;" parent="root-parent" source="6" target="7" edge="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="sourcePoint" />
+            <mxPoint x="0" y="0" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="18" value="不确定" style="html=1;rounded=0;endFill=0;" parent="root-parent" source="6" target="8" edge="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="sourcePoint" />
+            <mxPoint x="0" y="0" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="19" style="html=1;rounded=0;endFill=0;" parent="root-parent" source="7" target="9" edge="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="sourcePoint" />
+            <mxPoint x="0" y="0" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="20" value="有变更" style="html=1;rounded=0;endFill=0;" parent="root-parent" source="9" target="10" edge="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="sourcePoint" />
+            <mxPoint x="0" y="0" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="21" value="无变更" style="html=1;rounded=0;endFill=0;" parent="root-parent" source="9" target="11" edge="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="0" y="0" as="sourcePoint" />
+            <mxPoint x="0" y="0" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

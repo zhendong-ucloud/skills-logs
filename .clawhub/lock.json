@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "skills": {
+    "xiaohongshu-mcp": {
+      "version": "1.0.0",
+      "installedAt": 1773569519247
+    },
+    "agent-browser": {
+      "version": "0.2.0",
+      "installedAt": 1774349230197
+    },
+    "find-skills": {
+      "version": "0.1.0",
+      "installedAt": 1773569521930
+    },
+    "skill-vetter": {
+      "version": "1.0.0",
+      "installedAt": 1773569523486
+    },
+    "weather": {
+      "version": "1.0.0",
+      "installedAt": 1774601089671
+    },
+    "skill-guard": {
+      "version": "1.0.2",
+      "installedAt": 1773729501180
+    },
+    "skill-scanner": {
+      "version": "0.1.2",
+      "installedAt": 1773742927100
+    },
+    "openai-whisper": {
+      "version": "1.0.0",
+      "installedAt": 1774337832780
+    },
+    "github": {
+      "version": "1.0.0",
+      "installedAt": 1774337842835
+    },
+    "summarize": {
+      "version": "1.0.0",
+      "installedAt": 1774365526814
+    },
+    "ai-ppt-generator": {
+      "version": "1.1.2",
+      "installedAt": 1774339198165
+    },
+    "self-improving-agent": {
+      "version": "1.0.11",
+      "installedAt": 1774339245645
+    },
+    "obsidian": {
+      "version": "1.0.0",
+      "installedAt": 1774339293737
+    },
+    "humanizer": {
+      "version": "1.0.0",
+      "installedAt": 1774339319522
+    },
+    "frontend-design": {
+      "version": "1.0.0",
+      "installedAt": 1774339438816
+    },
+    "humanizer-zh": {
+      "version": "1.0.0",
+      "installedAt": 1774339570723
+    },
+    "skills-logs": {
+      "version": "1.0.0",
+      "installedAt": 1774405396904
+    },
+    "n8n-workflow-automation": {
+      "version": "1.0.0",
+      "installedAt": 1774507129643
+    },
+    "mmag": {
+      "version": "1.0.6",
+      "installedAt": 1774507425778
+    },
+    "multi-search-engine": {
+      "version": "2.0.1",
+      "installedAt": 1774543067101
+    },
+    "diagram-generator": {
+      "version": "1.1.1",
+      "installedAt": 1774599594183
+    }
+  }
+}

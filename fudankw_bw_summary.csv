@@ -1,0 +1,5 @@
+run_id,start_time,url,n,ok,fail,avg_mbps,p95_mbps,min_mbps,max_mbps
+1,2026-03-23T15:07:43.652+08:00,http://www.fudankw.cn:18000/search-skills.html,10,10,0,2.124,2.661,0.795,2.663
+2,2026-03-23T15:07:50.373+08:00,http://www.fudankw.cn:18000/search-skills.html,10,10,0,2.323,2.662,0.975,2.67
+3,2026-03-23T15:07:56.131+08:00,http://www.fudankw.cn:18000/search-skills.html,10,10,0,2.493,2.66,1.029,2.661
+4,2026-03-23T15:08:01.244+08:00,http://www.fudankw.cn:18000/search-skills.html,10,10,0,2.655,2.661,2.646,2.662

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "skills": {
+    "coding-agent": {
+      "source": "steipete/clawdis",
+      "sourceType": "github",
+      "computedHash": "7ca307d608657cf05bc97ab24f8fd4b7eb252e923966fa5cefc81a7aa612ead8"
+    }
+  }
+}

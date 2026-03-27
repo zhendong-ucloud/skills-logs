@@ -1,0 +1,5 @@
+run_id,start_time,url,method,total,workers,thresh_ms,timeout_s,ok,fail,wall_ms,qps,avg_ms,p95_ms,max_ms,max_idx
+1,2026-03-23T14:35:12.011+08:00,http://www.fudankw.cn:18000/search-skills.html,GET,1000,100,10000,15.0,938,62,63315.1,14.81,4587.673,10718.534,28519.072,345
+2,2026-03-23T14:36:15.330+08:00,http://www.fudankw.cn:18000/search-skills.html,GET,1000,100,10000,15.0,924,76,56554.8,16.34,4545.712,11913.095,40773.602,210
+3,2026-03-23T14:37:11.890+08:00,http://www.fudankw.cn:18000/search-skills.html,GET,1000,100,10000,15.0,929,71,57639.4,16.12,4570.171,11260.232,36918.66,506
+4,2026-03-23T14:38:09.534+08:00,http://www.fudankw.cn:18000/search-skills.html,GET,1000,100,10000,15.0,925,75,67214.4,13.76,4663.841,11836.407,36743.413,64

@@ -1,0 +1,36 @@
+# skills-logs-启动流程
+
+```mermaid
+flowchart TD
+
+  user["用户提出需求：启动 skills-logs
+每分钟监控 skills
+有变更就推送"]
+  read_skill["读取 skills-logs 的 SKILL 文档"]
+  read_scripts["读取关键脚本
+install_cron.sh
+skills_watch_and_notify.py
+skills_audit.py"]
+  init["执行 skills_audit.py init
+初始化 logs.ndjson / state.json"]
+  install["执行 install_cron.sh
+写入 /root/.openclaw/cron/jobs.json"]
+  check["检查 Gateway / cron / 日志"]
+  loaded["确认任务已被调度器加载"]
+  uncertain["若不确定则继续排查握手异常"]
+  verify["手动执行 watch / scan 验证"]
+  changed["有变更：推送通知给用户"]
+  nochange["无变更：静默等待下一轮巡检"]
+
+  user-->read_skill
+  read_skill-->read_scripts
+  read_scripts-->init
+  init-->install
+  install-->check
+  check-->|已加载|loaded
+  check-->|不确定|uncertain
+  loaded-->verify
+  verify-->|有变更|changed
+  verify-->|无变更|nochange
+
+```
