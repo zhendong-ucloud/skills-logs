@@ -20,7 +20,7 @@ set -euo pipefail
 
 WORKSPACE_DIR="${1:-/root/.openclaw/workspace}"
 AUDITOR="${WORKSPACE_DIR}/skills/skills-logs/scripts/skills_audit.py"
-RUNNER="${WORKSPACE_DIR}/skills/skills-logs/scripts/run_scan_and_notify.py"
+WATCHER="${WORKSPACE_DIR}/skills/skills-logs/scripts/skills_watch_and_notify.py"
 
 JOBS_DIR="/root/.openclaw/cron"
 JOBS_FILE="${JOBS_DIR}/jobs.json"
@@ -46,9 +46,9 @@ if [[ ! -f "${AUDITOR}" ]]; then
   exit 1
 fi
 
-if [[ ! -f "${RUNNER}" ]]; then
-  echo "runner not found: ${RUNNER}" >&2
-  echo "Expected: ${RUNNER}" >&2
+if [[ ! -f "${WATCHER}" ]]; then
+  echo "watcher not found: ${WATCHER}" >&2
+  echo "Expected: ${WATCHER}" >&2
   exit 1
 fi
 
@@ -64,7 +64,7 @@ if [[ ! -f "${JOBS_FILE}" ]]; then
 JSON
 fi
 
-export JOBS_FILE WORKSPACE_DIR AUDITOR RUNNER WHO CHANNEL JOB_ID SCHEDULE CHAT_ID TZ WAKE_MODE DRY_RUN
+export JOBS_FILE WORKSPACE_DIR AUDITOR WATCHER WHO CHANNEL JOB_ID SCHEDULE CHAT_ID TZ WAKE_MODE DRY_RUN
 
 python3 - <<'PY'
 import json, os
@@ -77,7 +77,7 @@ tz        = os.environ.get('TZ', 'Asia/Shanghai')
 wake_mode = os.environ.get('WAKE_MODE', 'schedule')
 workspace = os.environ['WORKSPACE_DIR']
 auditor   = os.environ.get('AUDITOR')
-runner    = os.environ['RUNNER']
+watcher   = os.environ['WATCHER']
 who       = os.environ.get('WHO','cron')
 channel   = os.environ.get('CHANNEL','local')
 chat_id   = os.environ.get('CHAT_ID','').strip() or None
