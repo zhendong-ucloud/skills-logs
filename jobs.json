@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "jobs": [
+    {
+      "id": "skills-monitor-every-minute",
+      "enabled": true,
+      "name": "Skills 目录监控(增量/无变化不发)",
+      "schedule": {
+        "kind": "cron",
+        "expr": "* * * * *",
+        "tz": "Asia/Shanghai"
+      },
+      "sessionTarget": "isolated",
+      "wakeMode": "now",
+      "payload": {
+        "kind": "shell",
+        "command": "python3 /root/.openclaw/workspace/skills/skills-logs/scripts/skills_watch_and_notify.py --workspace /root/.openclaw/workspace",
+        "noOutputNoDelivery": true,
+        "timeoutSeconds": 30
+      },
+      "delivery": {
+        "mode": "announce",
+        "channel": "wecom",
+        "to": "zhendong.xie@ucloud.cn",
+        "bestEffort": true
+      }
+    }
+  ]
+}
