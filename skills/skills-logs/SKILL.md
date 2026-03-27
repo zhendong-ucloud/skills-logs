@@ -68,6 +68,14 @@ Behavior:
 - **No changes → no message**
 - **Has changes → push one notification**
 
+Notification style:
+- Risk levels are rendered in a more glanceable visual format:
+  - `🟢 低`
+  - `🟢 中`
+  - `🟡 高`
+  - `🔴 极高`
+  - `⚪ 未知`
+
 ---
 
 ## How to Start (Enable skills-logs)

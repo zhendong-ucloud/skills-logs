@@ -67,14 +67,13 @@ def load_recent_risks(logs_path: Path) -> dict[str, str]:
 
 def risk_label(level: str) -> str:
     mapping = {
-        "low": "低",
-        "medium": "中",
-        "high": "高",
-        "extreme": "极高",
-        "unknown": "未知",
+        "low": "🟢 低",
+        "medium": "🟢 中",
+        "high": "🟡 高",
+        "extreme": "🔴 极高",
+        "unknown": "⚪ 未知",
     }
-    zh = mapping.get(level, level or "未知")
-    return f"{zh}（{level or 'unknown'}）"
+    return mapping.get(level, f"⚪ {level or '未知'}")
 
 
 def main() -> int:

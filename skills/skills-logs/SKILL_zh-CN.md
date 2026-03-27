@@ -52,6 +52,14 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 - `skills_watch_and_notify.py`：生成固定模板提醒文本（无变化则无输出）
 - `install_cron.sh`：写入（upsert）OpenClaw 应用级定时任务到 `/root/.openclaw/cron/jobs.json`
 
+提醒样式：
+- 风险等级使用更直观的图标样式展示：
+  - `🟢 低`
+  - `🟢 中`
+  - `🟡 高`
+  - `🔴 极高`
+  - `⚪ 未知`
+
 > 推送目标不写死，通过 `CHAT_ID` 参数传入。
 
 ---
