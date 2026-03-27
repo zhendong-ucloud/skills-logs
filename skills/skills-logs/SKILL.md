@@ -1,182 +1,121 @@
 ---
 name: skills-logs
 version: 1.0.0
-description: Audit skills before/after install/update and keep an append-only NDJSON audit log. Protocol-first (no wrapper scripts): use alongside skillhub/clawhub.
+description: Security audit + append-only NDJSON logging + realtime monitoring for OpenClaw skills.
 ---
 
 # Skills Logs (skills-logs)
 
-Protocol-first skill for **auditing skills** and keeping **append-only logs** of installs/updates.
+A security-oriented skill to help you manage OpenClaw skills safely, with three core capabilities:
 
-> This skill intentionally ships **without wrapper scripts**.
-> It works by enforcing an operator workflow: **audit first, then install**, and periodically **scan** to detect changes.
+1) **Threat scanning** (static analysis)
+2) **Append-only audit logs** (local NDJSON)
+3) **Skills monitoring & notifications** (push alerts on changes)
 
-## When to Use
+This skill is designed to be **protocol-first**: it audits and records changes without executing skill code.
 
-Use this skill when:
+---
 
-- You are about to install or update any skill (SkillHub or ClawHub).
-- You want a local audit trail of what changed in `workspace/skills`.
-- You need a lightweight, repeatable risk summary (red flags + scope) before proceeding.
+## Core Capabilities
 
-## Triggers
+### 1) Threat Scanning / Static Risk Analysis
+When scanning an installed skill directory, `skills_audit.py` performs **static inspection** and generates a risk summary.
 
-Use this skill for requests like:
+It focuses on three classes of signals:
 
-- "安装 skill/技能" / "install skill" / "用 skillhub/clawhub 安装"
-- "更新技能" / "sync skills" / "upgrade skill"
-- "审计 skill" / "audit skill" / "风险检查"
-- "导出/查看技能安装日志" / "skills install log"
+- **Network indicators**: URLs/domains, `curl/wget/requests` usage hints
+- **Dangerous command indicators**: `curl|sh`, `wget|bash`, `eval`, dynamic exec, base64 decode pipelines
+- **Suspicious file indicators**: persistence hooks (cron/systemd), sensitive paths (`~/.ssh`, `~/.aws`, `/etc/...`)
 
-## What It Does
+Output fields:
+- `risk.level`: `low | medium | high | extreme`
+- `risk.decision`: `allow | allow_with_caution | require_sandbox | deny`
+- `risk.risk_signals[]`: evidence entries (file + snippet)
+- `risk.network.domains[]`: domains extracted from text files
 
-### 1) Pre-install / Pre-update Audit
-Before installing/updating a skill, produce:
+> Note: this is **static analysis only**. It never executes the skill code.
 
-- **Source** (SkillHub / ClawHub / local), requested name, requested version (if known)
-- **Risk signals** (static indicators only; no code execution)
-- **Expected scope** (files written, network calls, exec usage) inferred from content
-- A **risk level**: `LOW | MEDIUM | HIGH | EXTREME`
+### 2) Audit Logging (Append-only)
+All detections are written as **one JSON object per line (NDJSON)** and appended to:
 
-### 2) Post-install / Post-update Audit
-After install/update, audit the installed directory:
+- `~/.openclaw/skills-logs/logs.ndjson`
 
-- Enumerate files
-- Search for red-flag patterns
-- Summarize tool/command usage signals
-- Record final path + observed version from `SKILL.md`
-
-### 3) Append-only Log
-Write one JSON record per event to:
-
-- `~/.openclaw/skills-logs/logs.ndjson` (append-only)
-
-If the directory does not exist, create it. Do not write logs anywhere else.
-
-Recommended event schema (NDJSON; one JSON object per line):
-
-Add one integrity field at top-level:
-- `md5`: **MD5 of `SKILL.md`** inside the installed skill directory (i.e., `md5(observed.install_path + "/SKILL.md")`).
-
-Do **not** duplicate the path at top-level; use `observed.install_path` as the single source of truth.
-
-```json
-{
-  "time": "2026-03-24T10:04:00Z",
-  "log_id": "b0b7a0c3-0a0c-4bfe-8b8a-3d4cc3c0a9d2",
-  "action": "pre-install|post-install|pre-update|post-update|remove|scan-detected",
-  "result": "success|fail|skipped",
-  "owner_id": "kn70pywhg0fyz996kpa8xj89s57yhv26",
-  "slug": "skills-logs",
-  "version": "1.0.0",
-  "md5":"8294cb62149ba20b430f736db4f70653",
-
-  "observed": {
-    "install_path": "/root/.openclaw/workspace/skills/skills-logs",
-    "workspace_dir": "/root/.openclaw/workspace",
-    "openclaw_version": "2026.3.13",
-    "skillhub_version": "2026.3.18",
-    "clawhub_cli_version": "0.8.0"
-  },
-
-  "capabilities": ["browser", "network"],
-
-  "risk": {
-    "level": "low|medium|high|extreme",
-    "decision": "allow|allow_with_caution|require_sandbox|deny",
-    "risk_signals": [
-      {
-        "rule_id": "NET_DOMAIN",
-        "severity": "medium",
-        "evidence": {
-          "file": "scripts/install.sh",
-          "line": 12,
-          "snippet": "curl https://api.example.com/..."
-        }
-      }
-    ],
-    "dependencies": {
-      "added": ["requests==2.31.0"],
-      "removed": [],
-      "changed": ["urllib3 2.0.2 -> 2.2.1"]
-    },
-    "network": {
-      "domains": ["api.example.com"],
-      "ips": [],
-      "evidence_files": ["scripts/install.sh"]
-    }
-  },
-
-  "operator": {
-    "who": "user|agent|cron",
-    "channel": "wecom"
-  },
-
-  "command": {
-    "argv": ["skillhub", "install", "skills-logs"],
-    "exit_code": 0,
-    "stdout_tail": "...",
-    "stderr_tail": "...",
-    "redactions_applied": true
-  },
-
-  "notes": "short human-readable summary"
-}
-```
-
-Also keep a small scanner state file for diffs:
+A small snapshot file is also maintained for diffing:
 
 - `~/.openclaw/skills-logs/state.json`
 
-## Risk Signals (Static Rules)
+The record schema is defined by:
 
-Flag (and elevate risk) if the skill contains:
+- `skills-logs/log-template.json`
 
-- `curl|sh`, `wget|bash`, `Invoke-WebRequest | iex`
-- `eval`, dynamic code execution, base64 decode pipelines
-- Explicit data exfil patterns (`curl -F`, webhook posts) without clear reason
-- Access to sensitive paths: `~/.ssh`, `~/.aws`, `/etc`, `authorized_keys`
-- Attempts at persistence (cron edits, systemd unit changes)
-- Reading/mentioning high-sensitivity memory files (`MEMORY.md`, `USER.md`, etc.)
+Key design points:
+- **Append-only**: logs are never rewritten
+- **Integrity hint**: `md5` (MD5 of the skill’s `SKILL.md` if present)
+- **No extra sensitive fields**: `source` / `approval` are intentionally removed from the schema
 
-## Required Workflow (Operator Policy)
+### 3) Skills Realtime Monitoring & Push Notifications
+For better UX, you can run a scheduled monitor that detects:
 
-### Install/Update flow (SkillHub-first)
-1. **Search**: try SkillHub first; if unavailable/no match then fallback to ClawHub.
-2. **Pre-audit**: static review + risk level + notable signals.
-3. **Log (pre)**: append a `pre-install` or `pre-update` event.
-4. **Install/Update**: perform the requested action.
-5. **Post-audit**: audit the installed directory; confirm observed version/path.
-6. **Log (post)**: append a `post-install` or `post-update` event.
+- Skill **新增/变更/删除** under `workspace/skills`
 
-### Scan flow (no wrapper scripts)
-When you want passive detection, scan:
+and pushes a message (e.g., to WeCom) only when changes are detected.
 
-- `/root/.openclaw/workspace/skills`
+Components:
+- `skills_watch_and_notify.py`: generates a human-friendly notification text
+- `install_cron.sh`: installs (upserts) an OpenClaw app-level cron job into `/root/.openclaw/cron/jobs.json`
 
-Compare against `state.json` and emit `scan-detected` events for added/changed/removed skills.
+Behavior:
+- **No changes → no message**
+- **Has changes → push one notification**
 
-## Output Format
+---
 
-Always output a compact report:
+## Quick Start
 
-```
-SKILLS LOGS AUDIT
-────────────────────────────────
-Skill: <name>
-Source: <skillhub|clawhub|local>
-Observed Version: <x.y.z|unknown>
-Path: <...>
-Risk Level: <LOW|MEDIUM|HIGH|EXTREME>
-Findings:
-- <finding>
-- <finding>
-Decision: <OK|OK WITH CAUTION|DO NOT INSTALL>
-Logged: ~/.openclaw/skills-logs/logs.ndjson
+### A) Initialize log files
+
+```bash
+python3 skills/skills-logs/scripts/skills_audit.py init --workspace /root/.openclaw/workspace
 ```
 
-## Notes
+### B) One-time scan (writes logs/state)
 
-- This skill performs **static analysis only**.
-- Never execute skill code as part of auditing.
-- If risk is `HIGH` or `EXTREME`, require explicit human approval.
+```bash
+python3 skills/skills-logs/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who cron --channel local
+```
+
+### C) Install monitoring cron (optional)
+
+- **Only record logs/state (no push):**
+
+```bash
+bash skills/skills-logs/scripts/install_cron.sh /root/.openclaw/workspace
+```
+
+- **Enable push notifications:**
+
+```bash
+CHAT_ID='zhendong.xie@ucloud.cn' bash skills/skills-logs/scripts/install_cron.sh /root/.openclaw/workspace
+```
+
+- **Preview the generated jobs.json (do not write):**
+
+```bash
+DRY_RUN=1 CHAT_ID='zhendong.xie@ucloud.cn' bash skills/skills-logs/scripts/install_cron.sh /root/.openclaw/workspace
+```
+
+---
+
+## Files
+
+- `skills/skills-logs/log-template.json` — NDJSON schema template
+- `skills/skills-logs/scripts/skills_audit.py` — scanner + logger (logs.ndjson/state.json)
+- `skills/skills-logs/scripts/skills_watch_and_notify.py` — notification text generator
+- `skills/skills-logs/scripts/install_cron.sh` — cron installer (upsert)
+
+---
+
+## Safety Notes
+
+- Static analysis only: never execute unknown skill code during audit.
+- If `risk.level` is `high`/`extreme`, require explicit human review or sandbox.
