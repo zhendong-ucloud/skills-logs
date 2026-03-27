@@ -149,7 +149,6 @@ python3 skills/skills-logs/scripts/skills_watch_and_notify.py --workspace /root/
 - `skills/skills-logs/log-template.json` — NDJSON schema template
 - `skills/skills-logs/scripts/skills_audit.py` — scanner + logger (logs.ndjson/state.json)
 - `skills/skills-logs/scripts/skills_watch_and_notify.py` — notification text generator
-- `skills/skills-logs/scripts/install_cron.sh` — cron installer (upsert)
 
 ---
 
@@ -157,4 +156,4 @@ python3 skills/skills-logs/scripts/skills_watch_and_notify.py --workspace /root/
 
 - Static analysis only: never execute unknown skill code during audit.
 - If `risk.level` is `high`/`extreme`, require explicit human review or sandbox.
-- `install_cron.sh` is no longer the recommended entrypoint; prefer OpenClaw `cron add` / `cron edit` for scheduled jobs and delivery routing.
+- Prefer OpenClaw `cron add` / `cron edit` for scheduled jobs and delivery routing.

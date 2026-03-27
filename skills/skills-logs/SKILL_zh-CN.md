@@ -134,4 +134,4 @@ python3 skills/skills-logs/scripts/skills_watch_and_notify.py --workspace /root/
 
 - 本技能只做**静态分析**，不要在审计过程中执行任何未知 skill 代码。
 - 当风险等级为 `high/extreme` 时，建议要求人工确认或在隔离环境中验证。
-- `install_cron.sh` 不再是推荐入口；推荐由 OpenClaw 的 `cron add` / `cron edit` 负责定时任务写入与消息投递。
+- 推荐由 OpenClaw 的 `cron add` / `cron edit` 负责定时任务写入与消息投递。

@@ -19,14 +19,6 @@
   - 面向“监控推送”的消息生成脚本
   - 有变化时输出一段固定模板文本；无变化则不输出（便于 cron 实现“无变化不发”）
 
-- `install_cron.sh`
-  - 向 `/root/.openclaw/cron/jobs.json` 写入（upsert）一个 OpenClaw 应用级定时任务
-  - 通过环境变量配置：
-    - `CHAT_ID`：企业微信收件人（不填则不推送，仅落日志/state）
-    - `SCHEDULE`：cron 表达式（默认 `* * * * *`）
-    - `TZ`：时区（默认 `Asia/Shanghai`）
-    - `WAKE_MODE`：默认 `schedule`（避免补跑导致重复发送）
-    - `DRY_RUN=1`：只输出 JSON，不写入 jobs.json
 
 ## 常用命令
 
@@ -42,20 +34,11 @@ python3 skills/skills-logs/scripts/skills_audit.py init --workspace /root/.openc
 python3 skills/skills-logs/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who cron --channel local
 ```
 
-安装 cron（不推送，只落日志/state）：
+如需后台监控，推荐由 OpenClaw 自己创建 cron 任务，并定时执行：
 
 ```bash
-bash skills/skills-logs/scripts/install_cron.sh /root/.openclaw/workspace
+python3 skills/skills-logs/scripts/skills_watch_and_notify.py --workspace /root/.openclaw/workspace
 ```
 
-安装 cron（推送到企业微信收件人）：
+推荐由助手或运维使用 `openclaw cron add` / `openclaw cron edit` 来写定时任务，而不是由 skill 脚本直接写 `jobs.json`。
 
-```bash
-CHAT_ID='zhendong.xie@ucloud.cn' bash skills/skills-logs/scripts/install_cron.sh /root/.openclaw/workspace
-```
-
-预览（不落盘）：
-
-```bash
-DRY_RUN=1 CHAT_ID='zhendong.xie@ucloud.cn' bash skills/skills-logs/scripts/install_cron.sh /root/.openclaw/workspace
-```
