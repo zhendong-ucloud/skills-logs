@@ -78,13 +78,41 @@ def main() -> int:
     if not (added or changed or removed):
         return 0
 
+    skills_dir = workspace / "skills"
+    logs_path = Path("/root/.openclaw/skills-logs/logs.ndjson")
+
     lines: list[str] = []
+
     if added:
-        lines.append("新增: " + ", ".join(added[:50]))
+        # Try to infer a "new time" from the newest mtime under that skill directory.
+        for s in added[:50]:
+            sdir = skills_dir / s
+            new_time = "unknown"
+            try:
+                if sdir.exists():
+                    newest = max((p.stat().st_mtime for p in sdir.rglob("*") if p.is_file()), default=None)
+                    if newest is not None:
+                        import datetime as dt
+
+                        new_time = dt.datetime.fromtimestamp(newest).isoformat(sep=" ", timespec="seconds")
+            except Exception:
+                pass
+
+            lines.append(f"发现新增 skills: {s}")
+            lines.append(f"- 路径: {sdir}")
+            lines.append(f"- 新增时间(推断): {new_time}")
+
+        lines.append(f"- 详细审计日志(本地查看，不自动发送): {logs_path}")
+
     if changed:
-        lines.append("变更: " + ", ".join(changed[:50]))
+        lines.append("发现 skills 变更: " + ", ".join(changed[:50]))
+        lines.append(f"- skills 根目录: {skills_dir}")
+        lines.append(f"- 详细审计日志(本地查看，不自动发送): {logs_path}")
+
     if removed:
-        lines.append("删除: " + ", ".join(removed[:50]))
+        lines.append("发现 skills 删除: " + ", ".join(removed[:50]))
+        lines.append(f"- skills 根目录: {skills_dir}")
+        lines.append(f"- 详细审计日志(本地查看，不自动发送): {logs_path}")
 
     print("\n".join(lines))
     return 0
