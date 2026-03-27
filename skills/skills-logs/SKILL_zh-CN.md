@@ -50,7 +50,7 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 
 组件：
 - `skills_watch_and_notify.py`：生成固定模板提醒文本（无变化则无输出）
-- `install_cron.sh`：写入（upsert）OpenClaw 应用级定时任务到 `/root/.openclaw/cron/jobs.json`
+- `openclaw cron add / edit`：由 OpenClaw 负责创建/更新定时任务与消息投递
 
 提醒样式：
 - 风险等级使用更直观的图标样式展示：
@@ -72,15 +72,22 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 
 在对话框直接说一句：
 
-> “帮我启动 skills-logs，开启每分钟监控 skills，有变更就推送给我。”
+> “帮我启动 skills-logs，开启每分钟监控 skills，有变更就推送到当前会话。”
+
+推荐的新启动话术是“**推送到当前会话**”，而不是指定某个固定渠道（如企业微信）。
+这样助手应当：
+
+1. 初始化 `skills_audit.py` 所需的本地日志/状态文件
+2. 使用 `openclaw cron add`（或已有任务则 `openclaw cron edit`）创建/更新定时任务
+3. 将投递目标设置为**当前会话**，由 OpenClaw 自己根据当前消息上下文决定 channel / recipient
 
 你也可以在文字里补充参数（可选）：
-- 推送目标（企业微信收件人）：`CHAT_ID=<你的 chatid/userid>`
 - 频率：`SCHEDULE="*/5 * * * *"`
 - 时区：`TZ=Asia/Shanghai`
-- 只预览不落盘：`DRY_RUN=1`
+- 只巡检不推送：说明“仅落日志，不推送”
+- 仅预览计划：说明“先预览，不实际创建”
 
-助手会自动为你写入/更新 OpenClaw 应用级定时任务（upsert 到 `/root/.openclaw/cron/jobs.json`）。
+> 设计原则：`skills-logs` 只负责**扫描、日志、提醒文本生成**；定时调度与消息投递由 **OpenClaw cron** 负责。
 
 ### 备用方式：手动命令启动
 
@@ -104,26 +111,21 @@ python3 skills/skills-logs/scripts/skills_audit.py scan --workspace /root/.openc
 
 ### 方式 2：后台监控（生产推荐）
 
-安装 OpenClaw 的应用级定时任务（默认每分钟运行一次）：
+使用 OpenClaw 自己的 cron 能力创建应用级定时任务（默认每分钟运行一次）。
 
-### C）安装监控定时任务（可选）
+### C）安装监控定时任务（推荐）
 
-仅落日志/state（不推送）：
+推荐由助手或运维用 `openclaw cron add` / `openclaw cron edit` 创建任务，而不是让 skill 自己直接写 `jobs.json`。
 
-```bash
-bash skills/skills-logs/scripts/install_cron.sh /root/.openclaw/workspace
-```
+推荐原则：
+- **skills-logs 不直接写定时任务文件**
+- **OpenClaw cron 负责调度**
+- **消息投递回当前会话**（由 OpenClaw 根据当前上下文决定）
 
-启用推送（企业微信收件人由 `CHAT_ID` 指定）：
-
-```bash
-CHAT_ID='zhendong.xie@ucloud.cn' bash skills/skills-logs/scripts/install_cron.sh /root/.openclaw/workspace
-```
-
-预览（不落盘）：
+如果只是本地验证，也可以直接手动运行：
 
 ```bash
-DRY_RUN=1 CHAT_ID='zhendong.xie@ucloud.cn' bash skills/skills-logs/scripts/install_cron.sh /root/.openclaw/workspace
+python3 skills/skills-logs/scripts/skills_watch_and_notify.py --workspace /root/.openclaw/workspace
 ```
 
 ---
@@ -132,3 +134,4 @@ DRY_RUN=1 CHAT_ID='zhendong.xie@ucloud.cn' bash skills/skills-logs/scripts/insta
 
 - 本技能只做**静态分析**，不要在审计过程中执行任何未知 skill 代码。
 - 当风险等级为 `high/extreme` 时，建议要求人工确认或在隔离环境中验证。
+- `install_cron.sh` 不再是推荐入口；推荐由 OpenClaw 的 `cron add` / `cron edit` 负责定时任务写入与消息投递。

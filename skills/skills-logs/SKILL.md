@@ -62,7 +62,7 @@ and pushes a message (e.g., to WeCom) only when changes are detected.
 
 Components:
 - `skills_watch_and_notify.py`: generates a human-friendly notification text
-- `install_cron.sh`: installs (upserts) an OpenClaw app-level cron job into `/root/.openclaw/cron/jobs.json`
+- `openclaw cron add / edit`: OpenClaw owns cron creation/update and delivery routing
 
 Behavior:
 - **No changes → no message**
@@ -86,15 +86,22 @@ There is no daemon by default. You can start it in two ways.
 
 Just tell the assistant in chat:
 
-> “Start skills-logs. Monitor skills every minute and notify me on changes.”
+> “Start skills-logs. Monitor skills every minute and push changes back to this conversation.”
 
-Optionally include:
-- Target chat/user (WeCom): `CHAT_ID=<your chatid/userid>`
+The preferred wording is **push back to this conversation** instead of naming a fixed channel such as WeCom.
+That way the assistant should:
+
+1. Initialize the local files required by `skills_audit.py`
+2. Use `openclaw cron add` (or `openclaw cron edit` if the job already exists)
+3. Route notifications back to the **current conversation**, with channel/recipient decided by OpenClaw from session context
+
+Optional parameters:
 - Schedule: `SCHEDULE="*/5 * * * *"`
 - Timezone: `TZ=Asia/Shanghai`
-- Dry run (preview only): `DRY_RUN=1`
+- Log-only mode: “record logs only, do not push”
+- Preview-only mode: “preview first, do not create yet”
 
-The assistant will install (upsert) the OpenClaw app-level cron job for you.
+> Design rule: `skills-logs` is responsible only for **scan / audit log / notification text generation**. Cron scheduling and delivery should be owned by **OpenClaw cron**.
 
 ### Manual: run commands
 
@@ -118,26 +125,21 @@ This will create/update:
 
 ### Mode 2) Background monitoring (recommended for production)
 
-Install an OpenClaw app-level cron job (runs every minute by default):
+Use OpenClaw’s own cron system to create the scheduled job (every minute by default).
 
-### C) Install monitoring cron (optional)
+### C) Install monitoring cron (recommended)
 
-- **Only record logs/state (no push):**
+Prefer creating/updating the job with `openclaw cron add` / `openclaw cron edit` instead of letting the skill write `jobs.json` directly.
 
-```bash
-bash skills/skills-logs/scripts/install_cron.sh /root/.openclaw/workspace
-```
+Recommended design:
+- **skills-logs does not directly own cron file writes**
+- **OpenClaw cron owns scheduling**
+- **Notifications should return to the current conversation** when delivery is enabled
 
-- **Enable push notifications:**
-
-```bash
-CHAT_ID='zhendong.xie@ucloud.cn' bash skills/skills-logs/scripts/install_cron.sh /root/.openclaw/workspace
-```
-
-- **Preview the generated jobs.json (do not write):**
+For local verification, you can still run the notifier directly:
 
 ```bash
-DRY_RUN=1 CHAT_ID='zhendong.xie@ucloud.cn' bash skills/skills-logs/scripts/install_cron.sh /root/.openclaw/workspace
+python3 skills/skills-logs/scripts/skills_watch_and_notify.py --workspace /root/.openclaw/workspace
 ```
 
 ---
@@ -155,3 +157,4 @@ DRY_RUN=1 CHAT_ID='zhendong.xie@ucloud.cn' bash skills/skills-logs/scripts/insta
 
 - Static analysis only: never execute unknown skill code during audit.
 - If `risk.level` is `high`/`extreme`, require explicit human review or sandbox.
+- `install_cron.sh` is no longer the recommended entrypoint; prefer OpenClaw `cron add` / `cron edit` for scheduled jobs and delivery routing.
