@@ -56,19 +56,31 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 
 ---
 
-## 快速上手
+## 如何启动（启用）skills-logs
 
-### A）初始化（创建 logs/state）
+默认情况下本 skill **不会常驻后台**。用户拿到 skill 后，可以通过以下两种方式“启动/启用”它：
+
+### 方式 1：手动扫描（首次建议）
+
+1）初始化本地日志/状态文件：
 
 ```bash
 python3 skills/skills-logs/scripts/skills_audit.py init --workspace /root/.openclaw/workspace
 ```
 
-### B）手动扫描一次（写日志/更新 state）
+2）手动扫描一次：
 
 ```bash
-python3 skills/skills-logs/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who cron --channel local
+python3 skills/skills-logs/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who user --channel local
 ```
+
+会生成/更新：
+- `~/.openclaw/skills-logs/logs.ndjson`
+- `~/.openclaw/skills-logs/state.json`
+
+### 方式 2：后台监控（生产推荐）
+
+安装 OpenClaw 的应用级定时任务（默认每分钟运行一次）：
 
 ### C）安装监控定时任务（可选）
 

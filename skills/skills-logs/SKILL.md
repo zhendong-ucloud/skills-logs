@@ -70,19 +70,31 @@ Behavior:
 
 ---
 
-## Quick Start
+## How to Start (Enable skills-logs)
 
-### A) Initialize log files
+There is no daemon by default. You “start” skills-logs by choosing one of these modes:
+
+### Mode 1) Manual scan (recommended for first-time verification)
+
+1. Initialize local files:
 
 ```bash
 python3 skills/skills-logs/scripts/skills_audit.py init --workspace /root/.openclaw/workspace
 ```
 
-### B) One-time scan (writes logs/state)
+2. Run a scan once:
 
 ```bash
-python3 skills/skills-logs/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who cron --channel local
+python3 skills/skills-logs/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who user --channel local
 ```
+
+This will create/update:
+- `~/.openclaw/skills-logs/logs.ndjson`
+- `~/.openclaw/skills-logs/state.json`
+
+### Mode 2) Background monitoring (recommended for production)
+
+Install an OpenClaw app-level cron job (runs every minute by default):
 
 ### C) Install monitoring cron (optional)
 
