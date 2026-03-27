@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "wecom-doc": {
+      "baseUrl": "https://qyapi.weixin.qq.com/mcp/robot-doc?apikey=dJt5etT06wadrz2R2YImFKUOBFhxAQswfi8pF9DU1_a1_hmqYjUJMXV2khB8eKBMtaNl4qIiO7owTB3N4n8DXg"
+    },
+    "mcp-diagram-generator": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-diagram-generator"
+      ]
+    }
+  },
+  "imports": []
+}
