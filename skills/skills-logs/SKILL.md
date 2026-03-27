@@ -68,13 +68,38 @@ Behavior:
 - **No changes → no message**
 - **Has changes → push one notification**
 
-Notification style:
-- Risk levels are rendered in a more glanceable visual format:
+Notification style (fixed contract; do not collapse to a short summary):
+- Every non-empty change notification must use a **fixed template**. It must not degrade into a risk-only summary or a one-line skill-only alert.
+- The notification must preserve these fields in this order:
+  1. Title: `【Skills 监控提醒】`
+  2. Intro line: `检测到 skills 目录发生变更`
+  3. Change sections: `【新增】` / `【变更】` / `【删除】` (show only non-empty sections)
+  4. One line per skill: `• <slug>｜风险等级：<risk_label>`
+  5. Path line: `📁 路径：<skills_dir>`
+  6. Time line: `🕒 时间：<timestamp> (<timezone>)`
+  7. Audit log line: `🧾 审计日志：<logs_path>`
+- Items 1~7 are part of the fixed notification skeleton and **must not be omitted** due to model summarization, style rewriting, or channel compression.
+- No changes -> no output.
+- Risk levels use the fixed visual labels:
   - `🟢 低`
   - `🟢 中`
   - `🟡 高`
   - `🔴 极高`
   - `⚪ 未知`
+
+Recommended fixed template example:
+
+```text
+【Skills 监控提醒】
+检测到 skills 目录发生变更
+
+【删除】
+• weather｜风险等级：⚪ 未知
+
+📁 路径：/root/.openclaw/workspace/skills
+🕒 时间：2026-03-27 17:58:11 (Asia/Shanghai)
+🧾 审计日志：/root/.openclaw/skills-logs/logs.ndjson
+```
 
 ---
 
