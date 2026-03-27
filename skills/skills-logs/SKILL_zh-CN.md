@@ -58,7 +58,23 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 
 ## 如何启动（启用）skills-logs
 
-默认情况下本 skill **不会常驻后台**。用户拿到 skill 后，可以通过以下两种方式“启动/启用”它：
+默认情况下本 skill **不会常驻后台**。你可以通过以下两种方式“启动/启用”它：
+
+### 推荐方式：直接用对话文字启动（无需敲命令）
+
+在对话框直接说一句：
+
+> “帮我启动 skills-logs，开启每分钟监控 skills，有变更就推送给我。”
+
+你也可以在文字里补充参数（可选）：
+- 推送目标（企业微信收件人）：`CHAT_ID=<你的 chatid/userid>`
+- 频率：`SCHEDULE="*/5 * * * *"`
+- 时区：`TZ=Asia/Shanghai`
+- 只预览不落盘：`DRY_RUN=1`
+
+助手会自动为你写入/更新 OpenClaw 应用级定时任务（upsert 到 `/root/.openclaw/cron/jobs.json`）。
+
+### 备用方式：手动命令启动
 
 ### 方式 1：手动扫描（首次建议）
 

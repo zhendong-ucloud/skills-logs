@@ -72,7 +72,23 @@ Behavior:
 
 ## How to Start (Enable skills-logs)
 
-There is no daemon by default. You “start” skills-logs by choosing one of these modes:
+There is no daemon by default. You can start it in two ways.
+
+### Recommended: start by chat (no commands)
+
+Just tell the assistant in chat:
+
+> “Start skills-logs. Monitor skills every minute and notify me on changes.”
+
+Optionally include:
+- Target chat/user (WeCom): `CHAT_ID=<your chatid/userid>`
+- Schedule: `SCHEDULE="*/5 * * * *"`
+- Timezone: `TZ=Asia/Shanghai`
+- Dry run (preview only): `DRY_RUN=1`
+
+The assistant will install (upsert) the OpenClaw app-level cron job for you.
+
+### Manual: run commands
 
 ### Mode 1) Manual scan (recommended for first-time verification)
 
