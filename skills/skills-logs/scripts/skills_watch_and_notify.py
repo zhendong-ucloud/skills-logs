@@ -78,41 +78,48 @@ def main() -> int:
     if not (added or changed or removed):
         return 0
 
+    import datetime as dt
+
     skills_dir = workspace / "skills"
     logs_path = Path("/root/.openclaw/skills-logs/logs.ndjson")
+    now_bj = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).replace(microsecond=0)
+
+    def fmt_list(items: list[str]) -> list[str]:
+        return [f"- {x}" for x in items]
 
     lines: list[str] = []
+    lines.append("【Skills 监控】发现 skills 变更")
 
     if added:
-        # Try to infer a "new time" from the newest mtime under that skill directory.
-        for s in added[:50]:
-            sdir = skills_dir / s
-            new_time = "unknown"
-            try:
-                if sdir.exists():
-                    newest = max((p.stat().st_mtime for p in sdir.rglob("*") if p.is_file()), default=None)
-                    if newest is not None:
-                        import datetime as dt
-
-                        new_time = dt.datetime.fromtimestamp(newest).isoformat(sep=" ", timespec="seconds")
-            except Exception:
-                pass
-
-            lines.append(f"发现新增 skills: {s}")
-            lines.append(f"- 路径: {sdir}")
-            lines.append(f"- 新增时间(推断): {new_time}")
-
-        lines.append(f"- 详细审计日志(本地查看，不自动发送): {logs_path}")
+        lines.append("类型: 新增")
+        lines.append("Skills:")
+        lines.extend(fmt_list(added[:200]))
+        lines.append(f"Skills 路径: {skills_dir}")
+        lines.append(f"变化时间: {now_bj.strftime('%Y-%m-%d %H:%M:%S')} (Asia/Shanghai)")
+        lines.append(f"审计日志位置(不自动发送内容): {logs_path}")
+        lines.append("")
 
     if changed:
-        lines.append("发现 skills 变更: " + ", ".join(changed[:50]))
-        lines.append(f"- skills 根目录: {skills_dir}")
-        lines.append(f"- 详细审计日志(本地查看，不自动发送): {logs_path}")
+        lines.append("类型: 变更")
+        lines.append("Skills:")
+        lines.extend(fmt_list(changed[:200]))
+        lines.append(f"Skills 路径: {skills_dir}")
+        lines.append(f"变化时间: {now_bj.strftime('%Y-%m-%d %H:%M:%S')} (Asia/Shanghai)")
+        lines.append(f"审计日志位置(不自动发送内容): {logs_path}")
+        lines.append("")
 
     if removed:
-        lines.append("发现 skills 删除: " + ", ".join(removed[:50]))
-        lines.append(f"- skills 根目录: {skills_dir}")
-        lines.append(f"- 详细审计日志(本地查看，不自动发送): {logs_path}")
+        lines.append("类型: 删除")
+        lines.append("Skills:")
+        lines.extend(fmt_list(removed[:200]))
+        lines.append(f"Skills 路径: {skills_dir}")
+        lines.append(f"变化时间: {now_bj.strftime('%Y-%m-%d %H:%M:%S')} (Asia/Shanghai)")
+        lines.append(f"审计日志位置(不自动发送内容): {logs_path}")
+        lines.append("")
+
+    # Trim trailing blank line
+    while lines and lines[-1] == "":
+        lines.pop()
 
     print("\n".join(lines))
     return 0
