@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""skills-logs/scripts/skills_watch_and_notify.py
+"""skills-audit/scripts/skills_watch_and_notify.py
 
 面向“开箱即用”的 skills 目录监控脚本（增量 / 无变化不发 / 低 token）。
 
@@ -15,10 +15,10 @@
 
 依赖：
 - 同目录下的 skills_audit.py
-- 产生/更新：~/.openclaw/skills-logs/logs.ndjson 与 state.json
+- 产生/更新：~/.openclaw/skills-audit/logs.ndjson 与 state.json
 
 用法：
-  python3 skills/skills-logs/scripts/skills_watch_and_notify.py \
+  python3 skills/skills-audit/scripts/skills_watch_and_notify.py \
     --workspace /root/.openclaw/workspace
 
 说明：
@@ -84,7 +84,7 @@ def main() -> int:
     args = ap.parse_args()
 
     workspace = Path(args.workspace).resolve()
-    audit_py = workspace / "skills" / "skills-logs" / "scripts" / "skills_audit.py"
+    audit_py = workspace / "skills" / "skills-audit" / "scripts" / "skills_audit.py"
 
     rc, out, err = run([
         sys.executable,
@@ -132,7 +132,7 @@ def main() -> int:
     import datetime as dt
 
     skills_dir = workspace / "skills"
-    logs_path = Path("/root/.openclaw/skills-logs/logs.ndjson")
+    logs_path = Path("/root/.openclaw/skills-audit/logs.ndjson")
     now_bj = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).replace(microsecond=0)
     recent_risks = load_recent_risks(logs_path)
 

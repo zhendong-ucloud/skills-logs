@@ -1,12 +1,12 @@
 ---
-name: skills-logs
+name: skills-audit
 version: 1.0.0
 description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更监控推送。
 ---
 
-# Skills Logs（skills-logs）
+# Skills Audit（skills-audit）
 
-`skills-logs` 是一个偏安全与可观测性的 skill，帮助你更安全地管理 OpenClaw 的 skills，核心包含三项能力：
+`skills-audit` 是一个偏安全与可观测性的 skill，帮助你更安全地管理 OpenClaw 的 skills，核心包含三项能力：
 
 1）**威胁扫描分析能力（静态）**  
 2）**日志记录功能（自动生成并本地保存）**  
@@ -34,10 +34,10 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 ### 2）日志记录功能（Append-only NDJSON）
 将每一次检测结果以 NDJSON（每行一个 JSON）追加写入本地：
 
-- 日志：`~/.openclaw/skills-logs/logs.ndjson`（append-only）
-- 状态：`~/.openclaw/skills-logs/state.json`（用于 diff：新增/变更/删除）
+- 日志：`~/.openclaw/skills-audit/logs.ndjson`（append-only）
+- 状态：`~/.openclaw/skills-audit/state.json`（用于 diff：新增/变更/删除）
 
-日志结构以 `skills-logs/log-template.json` 为准，关键点：
+日志结构以 `skills-audit/log-template.json` 为准，关键点：
 - 顶层包含 `md5`（skill 目录内 `SKILL.md` 的 MD5，用于完整性提示）
 - `observed.install_path` 是安装路径的唯一来源
 - **不包含** `source`、`approval` 字段（减少冗余/敏感信息采集范围）
@@ -82,14 +82,14 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 
 📁 路径：/root/.openclaw/workspace/skills
 🕒 时间：2026-03-27 17:58:11 (Asia/Shanghai)
-🧾 审计日志：/root/.openclaw/skills-logs/logs.ndjson
+🧾 审计日志：/root/.openclaw/skills-audit/logs.ndjson
 ```
 
 > 推送目标不写死，通过当前会话 / delivery 参数传入。
 
 ---
 
-## 如何启动（启用）skills-logs
+## 如何启动（启用）skills-audit
 
 默认情况下本 skill **不会常驻后台**。你可以通过以下两种方式“启动/启用”它：
 
@@ -97,7 +97,7 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 
 在对话框直接说一句：
 
-> “帮我启动 skills-logs，开启每分钟监控 skills，有变更就推送到当前会话。”
+> “帮我启动 skills-audit，开启每分钟监控 skills，有变更就推送到当前会话。”
 
 推荐的新启动话术是“**推送到当前会话**”，而不是指定某个固定渠道（如企业微信）。
 这样助手应当：
@@ -112,7 +112,7 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 - 只巡检不推送：说明“仅落日志，不推送”
 - 仅预览计划：说明“先预览，不实际创建”
 
-> 设计原则：`skills-logs` 只负责**扫描、日志、提醒文本生成**；定时调度与消息投递由 **OpenClaw cron** 负责。
+> 设计原则：`skills-audit` 只负责**扫描、日志、提醒文本生成**；定时调度与消息投递由 **OpenClaw cron** 负责。
 
 ### 备用方式：手动命令启动
 
@@ -121,18 +121,18 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 1）初始化本地日志/状态文件：
 
 ```bash
-python3 skills/skills-logs/scripts/skills_audit.py init --workspace /root/.openclaw/workspace
+python3 skills/skills-audit/scripts/skills_audit.py init --workspace /root/.openclaw/workspace
 ```
 
 2）手动扫描一次：
 
 ```bash
-python3 skills/skills-logs/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who user --channel local
+python3 skills/skills-audit/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who user --channel local
 ```
 
 会生成/更新：
-- `~/.openclaw/skills-logs/logs.ndjson`
-- `~/.openclaw/skills-logs/state.json`
+- `~/.openclaw/skills-audit/logs.ndjson`
+- `~/.openclaw/skills-audit/state.json`
 
 ### 方式 2：后台监控（生产推荐）
 
@@ -143,14 +143,14 @@ python3 skills/skills-logs/scripts/skills_audit.py scan --workspace /root/.openc
 推荐由助手或运维用 `openclaw cron add` / `openclaw cron edit` 创建任务，而不是让 skill 自己直接写 `jobs.json`。
 
 推荐原则：
-- **skills-logs 不直接写定时任务文件**
+- **skills-audit 不直接写定时任务文件**
 - **OpenClaw cron 负责调度**
 - **消息投递回当前会话**（由 OpenClaw 根据当前上下文决定）
 
 如果只是本地验证，也可以直接手动运行：
 
 ```bash
-python3 skills/skills-logs/scripts/skills_watch_and_notify.py --workspace /root/.openclaw/workspace
+python3 skills/skills-audit/scripts/skills_watch_and_notify.py --workspace /root/.openclaw/workspace
 ```
 
 ---
