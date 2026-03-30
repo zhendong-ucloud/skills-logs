@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""skills-logs/scripts/skills_audit.py
+"""skills-audit/scripts/skills_audit.py
 
 Strict-template skills audit logger.
 
 - Watches or scans /root/.openclaw/workspace/skills (caller decides)
-- Emits NDJSON records strictly based on skills-logs/log-template.json
+- Emits NDJSON records strictly based on skills-audit/log-template.json
 - Fields slug/version/owner_id are sourced from each skill's _meta.json
 
 Outputs:
-- ~/.openclaw/skills-logs/logs.ndjson (append-only)
-- ~/.openclaw/skills-logs/state.json (snapshot for diff)
+- ~/.openclaw/skills-audit/logs.ndjson (append-only)
+- ~/.openclaw/skills-audit/state.json (snapshot for diff)
 
 Recommended use:
-  python3 skills/skills-logs/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who cron --channel local
+  python3 skills/skills-audit/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who cron --channel local
 
 """
 
@@ -189,7 +189,7 @@ def compute_tree_sha256(skill_dir: Path) -> str:
 
 
 def load_template(workspace_dir: Path) -> dict:
-    tpl_path = workspace_dir / "skills" / "skills-logs" / "log-template.json"
+    tpl_path = workspace_dir / "skills" / "skills-audit" / "log-template.json"
     tpl = load_json(tpl_path)
     if not isinstance(tpl, dict):
         raise RuntimeError(f"template not found or invalid json: {tpl_path}")
@@ -320,7 +320,7 @@ def main() -> int:
     workspace_dir = Path(args.workspace).resolve()
     skills_dir = workspace_dir / "skills"
 
-    logs_dir = Path.home() / ".openclaw" / "skills-logs"
+    logs_dir = Path.home() / ".openclaw" / "skills-audit"
     log_path = logs_dir / "logs.ndjson"
     state_path = logs_dir / "state.json"
 

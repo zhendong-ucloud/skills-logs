@@ -4,12 +4,12 @@
   "action": "pre-install|post-install|pre-update|post-update|remove|scan-detected",
   "result": "success|fail|skipped",
   "owner_id": "kn70pywhg0fyz996kpa8xj89s57yhv26",
-  "slug": "skills-logs",
+  "slug": "skills-audit",
   "version": "1.0.0",
   "md5":"8294cb62149ba20b430f736db4f70653",
 
   "observed": {
-    "install_path": "/root/.openclaw/workspace/skills/skills-logs",
+    "install_path": "/root/.openclaw/workspace/skills/skills-audit",
     "workspace_dir": "/root/.openclaw/workspace",
     "openclaw_version": "2026.3.13",
     "skillhub_version": "2026.3.18",
@@ -51,7 +51,7 @@
   },
 
   "command": {
-    "argv": ["skillhub", "install", "skills-logs"],
+    "argv": ["skillhub", "install", "skills-audit"],
     "exit_code": 0,
     "stdout_tail": "...",
     "stderr_tail": "...",

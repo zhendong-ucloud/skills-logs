@@ -1,10 +1,10 @@
 ---
-name: skills-logs
+name: skills-audit
 version: 1.0.0
 description: Security audit + append-only NDJSON logging + realtime monitoring for OpenClaw skills.
 ---
 
-# Skills Logs (skills-logs)
+# Skills Audit (skills-audit)
 
 A security-oriented skill to help you manage OpenClaw skills safely, with three core capabilities:
 
@@ -38,15 +38,15 @@ Output fields:
 ### 2) Audit Logging (Append-only)
 All detections are written as **one JSON object per line (NDJSON)** and appended to:
 
-- `~/.openclaw/skills-logs/logs.ndjson`
+- `~/.openclaw/skills-audit/logs.ndjson`
 
 A small snapshot file is also maintained for diffing:
 
-- `~/.openclaw/skills-logs/state.json`
+- `~/.openclaw/skills-audit/state.json`
 
 The record schema is defined by:
 
-- `skills-logs/log-template.json`
+- `skills-audit/log-template.json`
 
 Key design points:
 - **Append-only**: logs are never rewritten
@@ -98,12 +98,12 @@ Recommended fixed template example:
 
 📁 路径：/root/.openclaw/workspace/skills
 🕒 时间：2026-03-27 17:58:11 (Asia/Shanghai)
-🧾 审计日志：/root/.openclaw/skills-logs/logs.ndjson
+🧾 审计日志：/root/.openclaw/skills-audit/logs.ndjson
 ```
 
 ---
 
-## How to Start (Enable skills-logs)
+## How to Start (Enable skills-audit)
 
 There is no daemon by default. You can start it in two ways.
 
@@ -111,7 +111,7 @@ There is no daemon by default. You can start it in two ways.
 
 Just tell the assistant in chat:
 
-> “Start skills-logs. Monitor skills every minute and push changes back to this conversation.”
+> “Start skills-audit. Monitor skills every minute and push changes back to this conversation.”
 
 The preferred wording is **push back to this conversation** instead of naming a fixed channel such as WeCom.
 That way the assistant should:
@@ -126,7 +126,7 @@ Optional parameters:
 - Log-only mode: “record logs only, do not push”
 - Preview-only mode: “preview first, do not create yet”
 
-> Design rule: `skills-logs` is responsible only for **scan / audit log / notification text generation**. Cron scheduling and delivery should be owned by **OpenClaw cron**.
+> Design rule: `skills-audit` is responsible only for **scan / audit log / notification text generation**. Cron scheduling and delivery should be owned by **OpenClaw cron**.
 
 ### Manual: run commands
 
@@ -135,18 +135,18 @@ Optional parameters:
 1. Initialize local files:
 
 ```bash
-python3 skills/skills-logs/scripts/skills_audit.py init --workspace /root/.openclaw/workspace
+python3 skills/skills-audit/scripts/skills_audit.py init --workspace /root/.openclaw/workspace
 ```
 
 2. Run a scan once:
 
 ```bash
-python3 skills/skills-logs/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who user --channel local
+python3 skills/skills-audit/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who user --channel local
 ```
 
 This will create/update:
-- `~/.openclaw/skills-logs/logs.ndjson`
-- `~/.openclaw/skills-logs/state.json`
+- `~/.openclaw/skills-audit/logs.ndjson`
+- `~/.openclaw/skills-audit/state.json`
 
 ### Mode 2) Background monitoring (recommended for production)
 
@@ -157,23 +157,23 @@ Use OpenClaw’s own cron system to create the scheduled job (every minute by de
 Prefer creating/updating the job with `openclaw cron add` / `openclaw cron edit` instead of letting the skill write `jobs.json` directly.
 
 Recommended design:
-- **skills-logs does not directly own cron file writes**
+- **skills-audit does not directly own cron file writes**
 - **OpenClaw cron owns scheduling**
 - **Notifications should return to the current conversation** when delivery is enabled
 
 For local verification, you can still run the notifier directly:
 
 ```bash
-python3 skills/skills-logs/scripts/skills_watch_and_notify.py --workspace /root/.openclaw/workspace
+python3 skills/skills-audit/scripts/skills_watch_and_notify.py --workspace /root/.openclaw/workspace
 ```
 
 ---
 
 ## Files
 
-- `skills/skills-logs/log-template.json` — NDJSON schema template
-- `skills/skills-logs/scripts/skills_audit.py` — scanner + logger (logs.ndjson/state.json)
-- `skills/skills-logs/scripts/skills_watch_and_notify.py` — notification text generator
+- `skills/skills-audit/log-template.json` — NDJSON schema template
+- `skills/skills-audit/scripts/skills_audit.py` — scanner + logger (logs.ndjson/state.json)
+- `skills/skills-audit/scripts/skills_watch_and_notify.py` — notification text generator
 
 ---
 
