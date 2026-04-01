@@ -1,6 +1,6 @@
 ---
-name: skills-audit
-version: 1.0.0
+name: openclaw-skills-audit
+version: 1.0.3
 description: Security audit + append-only NDJSON logging + realtime monitoring for OpenClaw skills.
 ---
 

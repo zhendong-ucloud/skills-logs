@@ -1,6 +1,6 @@
 ---
-name: skills-audit
-version: 1.0.0
+name: openclaw-skills-audit
+version: 1.0.3
 description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更监控推送。
 ---
 
