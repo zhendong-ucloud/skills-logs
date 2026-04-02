@@ -208,7 +208,8 @@ QIANXIN_BASE_URL = "https://safeskill.qianxin.com"
 QIANXIN_UPLOAD_TIMEOUT = 5      # seconds for upload request
 QIANXIN_POLL_TIMEOUT = 10       # max seconds to wait for scan completion
 QIANXIN_POLL_INTERVAL = 2       # seconds between poll requests
-QIANXIN_MAX_RETRIES = 1         # per-skill remote scan attempts
+QIANXIN_MAX_RETRIES = 2         # per-skill remote scan attempts
+QIANXIN_RETRY_DELAY = 3         # seconds between remote scan attempts
 
 # File extensions and directories to exclude from upload zip
 _ZIP_EXCLUDE_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
@@ -397,6 +398,8 @@ def scan_risk(
             qx_result = qianxin_scan(skill_dir)
             if qx_result is not None:
                 return qx_result
+            if attempt < QIANXIN_MAX_RETRIES:
+                time.sleep(QIANXIN_RETRY_DELAY)
 
     # Fallback: local rule-based scanning after the remote fast-path misses.
     if risk_rules is None:
