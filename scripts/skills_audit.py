@@ -24,11 +24,17 @@ import argparse
 import copy
 import datetime as dt
 import hashlib
+import io
 import json
 import os
 import shutil
 import sys
+import tempfile
+import time
+import zipfile
 from pathlib import Path
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 import platform
 import subprocess
 import uuid
@@ -194,12 +200,192 @@ def apply_context_scoring(
     return adjusted
 
 
+# ---------------------------------------------------------------------------
+# QianXin SafeSkill remote scanning
+# ---------------------------------------------------------------------------
+
+QIANXIN_BASE_URL = "https://safeskill.qianxin.com"
+QIANXIN_UPLOAD_TIMEOUT = 30     # seconds for upload request
+QIANXIN_POLL_TIMEOUT = 120      # max seconds to wait for scan completion
+QIANXIN_POLL_INTERVAL = 5       # seconds between poll requests
+
+# File extensions and directories to exclude from upload zip
+_ZIP_EXCLUDE_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
+_ZIP_EXCLUDE_EXTS = {".pyc", ".pyo", ".so", ".dylib", ".dll"}
+
+
+def _zip_skill_dir(skill_dir: Path) -> bytes:
+    """Create an in-memory zip of a skill directory for upload."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for root, dirs, files in os.walk(skill_dir):
+            # Prune excluded directories
+            dirs[:] = [d for d in dirs if d not in _ZIP_EXCLUDE_DIRS]
+            for fname in files:
+                fpath = Path(root) / fname
+                if fpath.suffix.lower() in _ZIP_EXCLUDE_EXTS:
+                    continue
+                if fpath.stat().st_size > 5_000_000:  # skip files > 5MB
+                    continue
+                arcname = str(fpath.relative_to(skill_dir))
+                zf.write(fpath, arcname)
+    return buf.getvalue()
+
+
+def _qianxin_upload(zip_bytes: bytes) -> str | None:
+    """Upload zip to QianXin SafeSkill, return task_id or None on failure."""
+    boundary = f"----SkillsAudit{uuid.uuid4().hex[:16]}"
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="skill.zip"\r\n'
+        f"Content-Type: application/zip\r\n\r\n"
+    ).encode() + zip_bytes + f"\r\n--{boundary}--\r\n".encode()
+
+    req = Request(
+        f"{QIANXIN_BASE_URL}/api/tasks/upload",
+        data=body,
+        headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Referer": f"{QIANXIN_BASE_URL}/",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(req, timeout=QIANXIN_UPLOAD_TIMEOUT) as resp:
+            data = json.loads(resp.read())
+            return data.get("task_id")
+    except Exception:
+        return None
+
+
+def _qianxin_poll(task_id: str) -> dict | None:
+    """Poll QianXin for scan result. Returns task dict on completion, None on timeout/error."""
+    deadline = time.monotonic() + QIANXIN_POLL_TIMEOUT
+    url = f"{QIANXIN_BASE_URL}/api/tasks/{task_id}"
+    req_headers = {
+        "Referer": f"{QIANXIN_BASE_URL}/",
+        "Accept": "application/json",
+    }
+    while time.monotonic() < deadline:
+        try:
+            req = Request(url, headers=req_headers)
+            with urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read())
+                status = data.get("status", "")
+                if status == "completed":
+                    return data
+                if status in ("failed", "error"):
+                    return None
+        except Exception:
+            return None
+        time.sleep(QIANXIN_POLL_INTERVAL)
+    return None  # timeout
+
+
+def _map_qianxin_severity(qx_level: str) -> str:
+    """Map QianXin severity to our internal levels."""
+    mapping = {
+        "CRITICAL": "extreme",
+        "HIGH": "high",
+        "MEDIUM": "medium",
+        "LOW": "low",
+        "INFO": "low",
+    }
+    return mapping.get(qx_level.upper(), "medium")
+
+
+def _map_qianxin_decision(action: str) -> str:
+    """Map QianXin recommended_action to our decision."""
+    mapping = {
+        "BLOCK": "deny",
+        "REVIEW": "require_sandbox",
+        "ALLOW": "allow",
+    }
+    return mapping.get(action.upper(), "allow_with_caution")
+
+
+def qianxin_scan(skill_dir: Path) -> dict | None:
+    """Run a QianXin SafeSkill remote scan. Returns risk dict compatible with
+    local scan_risk() output, or None if the remote scan fails at any stage."""
+    try:
+        zip_bytes = _zip_skill_dir(skill_dir)
+    except Exception:
+        return None
+
+    task_id = _qianxin_upload(zip_bytes)
+    if not task_id:
+        return None
+
+    result = _qianxin_poll(task_id)
+    if not result:
+        return None
+
+    summary = result.get("report_summary")
+    if not summary:
+        return None
+
+    # Map to our risk format
+    qx_level = summary.get("level", "LOW")
+    level = _map_qianxin_severity(qx_level)
+    decision = _map_qianxin_decision(summary.get("recommended_action", "ALLOW"))
+
+    # Build risk_signals from QianXin findings
+    findings = []
+    by_severity = summary.get("by_severity", {})
+    by_category = summary.get("by_category", {})
+    for category, count in by_category.items():
+        if count > 0:
+            findings.append({
+                "rule_id": f"QIANXIN_{category.upper()}",
+                "severity": level,
+                "evidence": {
+                    "file": "(remote scan)",
+                    "line": None,
+                    "snippet": f"{category}: {count} finding(s)",
+                },
+            })
+
+    return {
+        "level": level,
+        "decision": decision,
+        "risk_signals": findings,
+        "source": "qianxin",
+        "qianxin": {
+            "task_id": task_id,
+            "verdict": summary.get("verdict", "UNKNOWN"),
+            "level": qx_level,
+            "recommended_action": summary.get("recommended_action", ""),
+            "total_findings": summary.get("total_findings", 0),
+            "by_severity": by_severity,
+            "by_category": by_category,
+            "confidence": summary.get("confidence", 0),
+            "summary": summary.get("summary", ""),
+        },
+        "dependencies": {"added": [], "removed": [], "changed": []},
+        "network": {"domains": [], "ips": [], "evidence_files": []},
+    }
+
+
 def scan_risk(
     skill_dir: Path,
     risk_rules: list[tuple[str, str, list[str]]] | None = None,
     context_profiles: dict | None = None,
     skill_description: str = "",
+    use_qianxin: bool = True,
 ) -> dict:
+    """Scan a skill directory for risk signals.
+
+    Strategy: QianXin remote scan first; if it fails at any stage,
+    fall back to local rule-based scanning transparently.
+    """
+    # Try QianXin first
+    if use_qianxin:
+        qx_result = qianxin_scan(skill_dir)
+        if qx_result is not None:
+            return qx_result
+
+    # Fallback: local rule-based scanning
     if risk_rules is None:
         risk_rules, context_profiles = load_risk_rules()
     if context_profiles is None:
@@ -295,6 +481,7 @@ def scan_risk(
         "level": level,
         "decision": decision,
         "risk_signals": findings[:200],
+        "source": "local",
         "dependencies": {"added": [], "removed": [], "changed": []},
         "network": {
             "domains": sorted(domains)[:200],

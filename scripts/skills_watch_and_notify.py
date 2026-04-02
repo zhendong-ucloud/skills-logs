@@ -71,8 +71,9 @@ def load_baseline() -> dict:
         return {"approved": {}}
 
 
-def load_recent_risks(logs_path: Path) -> dict[str, str]:
-    risk_by_slug: dict[str, str] = {}
+def load_recent_risks(logs_path: Path) -> dict[str, dict]:
+    """Load recent risk info per slug. Returns {slug: {"level": str, "source": str}}."""
+    risk_by_slug: dict[str, dict] = {}
     if not logs_path.exists():
         return risk_by_slug
 
@@ -91,7 +92,8 @@ def load_recent_risks(logs_path: Path) -> dict[str, str]:
             continue
         risk = rec.get("risk") or {}
         level = str((risk or {}).get("level") or "unknown").strip().lower() or "unknown"
-        risk_by_slug[slug] = level
+        source = str((risk or {}).get("source") or "local").strip().lower()
+        risk_by_slug[slug] = {"level": level, "source": source}
 
     return risk_by_slug
 
@@ -106,7 +108,7 @@ def load_state() -> dict:
         return {"skills": {}}
 
 
-def risk_label(level: str) -> str:
+def risk_label(level: str, source: str = "") -> str:
     mapping = {
         "low": "🟢 低",
         "medium": "🟢 中",
@@ -114,7 +116,10 @@ def risk_label(level: str) -> str:
         "extreme": "🔴 极高",
         "unknown": "⚪ 未知",
     }
-    return mapping.get(level, f"⚪ {level or '未知'}")
+    label = mapping.get(level, f"⚪ {level or '未知'}")
+    if source == "qianxin":
+        label += " (奇安信)"
+    return label
 
 
 def get_git_diff_stat_for_skill(skill_name: str) -> list[dict]:
@@ -266,8 +271,8 @@ def main() -> int:
     compact_mode = total_skills > 8
 
     def skill_is_high_risk(name: str) -> bool:
-        level = recent_risks.get(name, "unknown")
-        return level in ("high", "extreme")
+        info = recent_risks.get(name, {"level": "unknown", "source": "local"})
+        return info["level"] in ("high", "extreme")
 
     # Build sections
     sections_lines: list[str] = []
@@ -284,8 +289,8 @@ def main() -> int:
             if high_risk:
                 sections_lines.append(f"【{title} - 高风险（需关注）】")
                 for x in high_risk:
-                    level = recent_risks.get(x, "unknown")
-                    sections_lines.append(f"• {x}｜风险等级：{risk_label(level)}")
+                    info = recent_risks.get(x, {"level": "unknown", "source": "local"})
+                    sections_lines.append(f"• {x}｜风险等级：{risk_label(info['level'], info['source'])}")
                     if show_diff:
                         git_stats = get_git_diff_stat_for_skill(x)
                         detail_lines = format_file_changes(file_diffs.get(x), git_stats, x)
@@ -297,7 +302,7 @@ def main() -> int:
                 # One-line compact list
                 compact_items = []
                 for x in low_risk:
-                    level = recent_risks.get(x, "unknown")
+                    info = recent_risks.get(x, {"level": "unknown", "source": "local"})
                     total_a = 0
                     total_d = 0
                     if show_diff:
@@ -317,17 +322,17 @@ def main() -> int:
             # Normal mode: expand all
             sections_lines.append(f"【{title}】")
             for x in items:
-                level = recent_risks.get(x, "unknown")
+                info = recent_risks.get(x, {"level": "unknown", "source": "local"})
                 if show_diff and x in changed:
                     git_stats = get_git_diff_stat_for_skill(x)
                     n_files = len(git_stats)
                     sections_lines.append(
-                        f"• {x}｜风险等级：{risk_label(level)}｜变更 {n_files} 个文件"
+                        f"• {x}｜风险等级：{risk_label(info['level'], info['source'])}｜变更 {n_files} 个文件"
                     )
                     detail_lines = format_file_changes(file_diffs.get(x), git_stats, x)
                     sections_lines.extend(detail_lines)
                 else:
-                    sections_lines.append(f"• {x}｜风险等级：{risk_label(level)}")
+                    sections_lines.append(f"• {x}｜风险等级：{risk_label(info['level'], info['source'])}")
             sections_lines.append("")
 
     append_section("新增", added)
