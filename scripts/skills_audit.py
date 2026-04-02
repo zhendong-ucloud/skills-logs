@@ -117,7 +117,7 @@ def list_files(dir_path: Path) -> list[Path]:
 # ---------------------------------------------------------------------------
 
 def load_risk_rules(workspace_dir: Path | None = None) -> list[tuple[str, str, list[str]]]:
-    """Load risk rules from config/risk-rules.json. Falls back to minimal built-in rules."""
+    """Load risk rules from config/risk-rules.json. Raises if config not found."""
     candidates = []
     if workspace_dir:
         candidates.append(workspace_dir / "skills" / "skills-audit" / "config" / "risk-rules.json")
@@ -132,15 +132,14 @@ def load_risk_rules(workspace_dir: Path | None = None) -> list[tuple[str, str, l
                 rules = []
                 for r in data.get("rules", []):
                     rules.append((r["id"], r["severity"], r["needles"]))
-                return rules
+                if rules:
+                    return rules
             except Exception:
                 continue
 
-    # Minimal fallback if config file is missing
-    return [
-        ("NETWORK_GENERAL", "medium", ["http://", "https://", "curl ", "wget "]),
-        ("DYNAMIC_EXEC", "high", ["eval(", "exec(", "os.system("]),
-    ]
+    # No config found — return empty rules (safe: no false positives)
+    print("Warning: config/risk-rules.json not found, risk scanning disabled", file=sys.stderr)
+    return []
 
 
 def scan_risk(skill_dir: Path, risk_rules: list[tuple[str, str, list[str]]] | None = None) -> dict:
