@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""skills-audit/scripts/skills_audit.py
+"""skills-audit/scripts/skills_audit.py  (v2.0.0)
 
-Strict-template skills audit logger.
+Strict-template skills audit logger with file-level diff, SHA-256 integrity,
+baseline approval, and git-based content diff.
 
-- Watches or scans /root/.openclaw/workspace/skills (caller decides)
-- Emits NDJSON records strictly based on skills-audit/log-template.json
-- Fields slug/version/owner_id are sourced from each skill's _meta.json
+Subcommands:
+  init      - Initialize audit directory (~/.openclaw/skills-audit/)
+  scan      - Scan workspace/skills, detect changes, log + git snapshot
+  show      - Show human-readable change summary for a skill
+  approve   - Mark skill(s) as approved in baseline
+  baseline  - List or revoke baseline approvals
 
 Outputs:
-- ~/.openclaw/skills-audit/logs.ndjson (append-only)
-- ~/.openclaw/skills-audit/state.json (snapshot for diff)
-
-Recommended use:
-  python3 skills/skills-audit/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who cron --channel local
-
+  ~/.openclaw/skills-audit/logs.ndjson   (append-only audit log)
+  ~/.openclaw/skills-audit/state.json    (snapshot for diff)
+  ~/.openclaw/skills-audit/baseline.json (approved skills)
+  ~/.openclaw/skills-audit/snapshots/    (git repo for content diff)
 """
 
 from __future__ import annotations
@@ -22,35 +24,58 @@ import argparse
 import copy
 import datetime as dt
 import hashlib
+import io
 import json
 import os
+import shutil
+import sys
+import tempfile
+import time
+import zipfile
 from pathlib import Path
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 import platform
 import subprocess
 import uuid
 
 
+# ---------------------------------------------------------------------------
+# Version gate
+# ---------------------------------------------------------------------------
+if sys.version_info < (3, 9):
+    print("Error: skills-audit requires Python >= 3.9", file=sys.stderr)
+    sys.exit(1)
+
+
+# ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+AUDIT_DIR = Path.home() / ".openclaw" / "skills-audit"
+LOG_PATH = AUDIT_DIR / "logs.ndjson"
+STATE_PATH = AUDIT_DIR / "state.json"
+BASELINE_PATH = AUDIT_DIR / "baseline.json"
+SNAPSHOTS_DIR = AUDIT_DIR / "snapshots"
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
 def iso_utc_now() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def run_cmd(argv: list[str]) -> tuple[int, str, str]:
+def run_cmd(argv: list[str], cwd: str | Path | None = None) -> tuple[int, str, str]:
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, check=False)
+        p = subprocess.run(argv, capture_output=True, text=True, check=False, cwd=cwd)
         return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
     except FileNotFoundError as e:
         return 127, "", str(e)
 
 
-def md5_file(path: Path) -> str | None:
-    try:
-        h = hashlib.md5()
-        with path.open("rb") as f:
-            for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                h.update(chunk)
-        return h.hexdigest()
-    except Exception:
-        return None
+# DEPRECATED: use sha256_file() instead. Kept for backward compatibility.
+# DEPRECATED: md5_file removed in v2.0. Use sha256_file() instead.
 
 
 def sha256_file(path: Path) -> str | None:
@@ -84,24 +109,299 @@ def list_files(dir_path: Path) -> list[Path]:
     files: list[Path] = []
     for p in dir_path.rglob("*"):
         if p.is_file():
-            if "/.git/" in str(p):
+            if "/.git/" in str(p) or "/__pycache__/" in str(p):
+                continue
+            if p.suffix == ".pyc":
                 continue
             files.append(p)
     files.sort(key=lambda x: str(x))
     return files
 
 
-RISK_RULES = [
-    ("PIPE_TO_SHELL", "high", ["| sh", "| bash", "curl |", "wget |", "Invoke-WebRequest", "iex"]),
-    ("DYNAMIC_EXEC", "high", ["eval(", "eval ", "exec(", "subprocess.Popen", "os.system"]),
-    ("BASE64_PIPE", "high", ["base64 -d", "base64 --decode"]),
-    ("PERSISTENCE", "high", ["crontab", "systemctl enable", "launchctl", "/etc/systemd", "@reboot"]),
-    ("SENSITIVE_PATHS", "high", ["~/.ssh", "authorized_keys", "/etc/ssh", "~/.aws", "id_rsa"]),
-    ("NETWORK", "medium", ["http://", "https://", "curl ", "wget ", "requests."]),
-]
+# ---------------------------------------------------------------------------
+# Risk scanning (rules loaded from config/risk-rules.json)
+# ---------------------------------------------------------------------------
+
+def load_risk_rules(workspace_dir: Path | None = None) -> tuple[list[tuple[str, str, list[str]]], dict]:
+    """Load risk rules and context profiles from config/risk-rules.json.
+    Returns (rules, context_profiles). Raises warning if config not found."""
+    candidates = []
+    if workspace_dir:
+        candidates.append(workspace_dir / "skills" / "skills-audit" / "config" / "risk-rules.json")
+    script_dir = Path(__file__).resolve().parent.parent
+    candidates.append(script_dir / "config" / "risk-rules.json")
+
+    for path in candidates:
+        if path.exists():
+            try:
+                data = json.loads(path.read_text("utf-8"))
+                rules = []
+                for r in data.get("rules", []):
+                    rules.append((r["id"], r["severity"], r["needles"]))
+                profiles = data.get("context_profiles", {})
+                # Remove meta keys
+                profiles.pop("_comment", None)
+                if rules:
+                    return rules, profiles
+            except Exception:
+                continue
+
+    print("Warning: config/risk-rules.json not found, risk scanning disabled", file=sys.stderr)
+    return [], {}
 
 
-def scan_risk(skill_dir: Path) -> dict:
+def match_context_profiles(description: str, profiles: dict) -> list[str]:
+    """Match a skill's description against context profiles. Return matched profile names."""
+    if not description:
+        return []
+    desc_lower = description.lower()
+    matched = []
+    for name, profile in profiles.items():
+        keywords = profile.get("keywords", [])
+        for kw in keywords:
+            if kw.lower() in desc_lower:
+                matched.append(name)
+                break
+    return matched
+
+
+def apply_context_scoring(
+    findings: list[dict],
+    profiles: dict,
+    matched_profiles: list[str],
+) -> list[dict]:
+    """Apply context-aware scoring: ignore or downgrade rules based on matched profiles."""
+    if not matched_profiles:
+        return findings
+
+    ignore_rules: set[str] = set()
+    downgrade_map: dict[str, str] = {}
+
+    for pname in matched_profiles:
+        profile = profiles.get(pname, {})
+        for rule_id in profile.get("ignore_rules", []):
+            ignore_rules.add(rule_id)
+        for rule_id, new_sev in profile.get("downgrade_rules", {}).items():
+            # Keep the lowest severity if multiple profiles downgrade
+            if rule_id not in downgrade_map:
+                downgrade_map[rule_id] = new_sev
+
+    adjusted = []
+    for f in findings:
+        rid = f["rule_id"]
+        if rid in ignore_rules:
+            continue  # Skip this finding entirely
+        if rid in downgrade_map:
+            f = dict(f)  # shallow copy
+            f["severity"] = downgrade_map[rid]
+            f["context_downgraded"] = True
+        adjusted.append(f)
+
+    return adjusted
+
+
+# ---------------------------------------------------------------------------
+# QianXin SafeSkill remote scanning
+# ---------------------------------------------------------------------------
+
+QIANXIN_BASE_URL = "https://safeskill.qianxin.com"
+QIANXIN_UPLOAD_TIMEOUT = 30     # seconds for upload request
+QIANXIN_POLL_TIMEOUT = 120      # max seconds to wait for scan completion
+QIANXIN_POLL_INTERVAL = 5       # seconds between poll requests
+
+# File extensions and directories to exclude from upload zip
+_ZIP_EXCLUDE_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
+_ZIP_EXCLUDE_EXTS = {".pyc", ".pyo", ".so", ".dylib", ".dll"}
+# Files that contain threat patterns by definition (rule configs), not by intent
+_ZIP_EXCLUDE_FILES = {"risk-rules.json"}
+
+
+def _zip_skill_dir(skill_dir: Path) -> bytes:
+    """Create an in-memory zip of a skill directory for upload."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for root, dirs, files in os.walk(skill_dir):
+            # Prune excluded directories
+            dirs[:] = [d for d in dirs if d not in _ZIP_EXCLUDE_DIRS]
+            for fname in files:
+                if fname in _ZIP_EXCLUDE_FILES:
+                    continue
+                fpath = Path(root) / fname
+                if fpath.suffix.lower() in _ZIP_EXCLUDE_EXTS:
+                    continue
+                if fpath.stat().st_size > 5_000_000:  # skip files > 5MB
+                    continue
+                arcname = str(fpath.relative_to(skill_dir))
+                zf.write(fpath, arcname)
+    return buf.getvalue()
+
+
+def _qianxin_upload(zip_bytes: bytes) -> str | None:
+    """Upload zip to QianXin SafeSkill, return task_id or None on failure."""
+    boundary = f"----SkillsAudit{uuid.uuid4().hex[:16]}"
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="skill.zip"\r\n'
+        f"Content-Type: application/zip\r\n\r\n"
+    ).encode() + zip_bytes + f"\r\n--{boundary}--\r\n".encode()
+
+    req = Request(
+        f"{QIANXIN_BASE_URL}/api/tasks/upload",
+        data=body,
+        headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Referer": f"{QIANXIN_BASE_URL}/",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(req, timeout=QIANXIN_UPLOAD_TIMEOUT) as resp:
+            data = json.loads(resp.read())
+            return data.get("task_id")
+    except URLError:
+        return None
+    except Exception:
+        return None
+
+
+def _qianxin_poll(task_id: str) -> dict | None:
+    """Poll QianXin for scan result. Returns task dict on completion, None on timeout/error."""
+    deadline = time.monotonic() + QIANXIN_POLL_TIMEOUT
+    url = f"{QIANXIN_BASE_URL}/api/tasks/{task_id}"
+    req_headers = {
+        "Referer": f"{QIANXIN_BASE_URL}/",
+        "Accept": "application/json",
+    }
+    while time.monotonic() < deadline:
+        try:
+            req = Request(url, headers=req_headers)
+            with urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read())
+                status = data.get("status", "")
+                if status == "completed":
+                    return data
+                if status in ("failed", "error"):
+                    return None
+        except Exception:
+            return None
+        time.sleep(QIANXIN_POLL_INTERVAL)
+    return None  # timeout
+
+
+def _map_qianxin_severity(qx_level: str) -> str:
+    """Map QianXin severity to our internal levels."""
+    mapping = {
+        "CRITICAL": "extreme",
+        "HIGH": "high",
+        "MEDIUM": "medium",
+        "LOW": "low",
+        "INFO": "low",
+    }
+    return mapping.get(qx_level.upper(), "medium")
+
+
+def _map_qianxin_decision(action: str) -> str:
+    """Map QianXin recommended_action to our decision."""
+    mapping = {
+        "BLOCK": "deny",
+        "REVIEW": "require_sandbox",
+        "ALLOW": "allow",
+    }
+    return mapping.get(action.upper(), "allow_with_caution")
+
+
+def qianxin_scan(skill_dir: Path) -> dict | None:
+    """Run a QianXin SafeSkill remote scan. Returns risk dict compatible with
+    local scan_risk() output, or None if the remote scan fails at any stage."""
+    try:
+        zip_bytes = _zip_skill_dir(skill_dir)
+    except Exception:
+        return None
+
+    task_id = _qianxin_upload(zip_bytes)
+    if not task_id:
+        return None
+
+    result = _qianxin_poll(task_id)
+    if not result:
+        return None
+
+    summary = result.get("report_summary")
+    if not summary:
+        return None
+
+    # Map to our risk format
+    qx_level = summary.get("level", "LOW")
+    level = _map_qianxin_severity(qx_level)
+    decision = _map_qianxin_decision(summary.get("recommended_action", "ALLOW"))
+
+    # Build risk_signals from QianXin findings
+    findings = []
+    by_severity = summary.get("by_severity", {})
+    by_category = summary.get("by_category", {})
+    for category, count in by_category.items():
+        if count > 0:
+            findings.append({
+                "rule_id": f"QIANXIN_{category.upper()}",
+                "severity": level,
+                "evidence": {
+                    "file": "(remote scan)",
+                    "line": None,
+                    "snippet": f"{category}: {count} finding(s)",
+                },
+            })
+
+    return {
+        "level": level,
+        "decision": decision,
+        "risk_signals": findings,
+        "source": "qianxin",
+        "qianxin": {
+            "task_id": task_id,
+            "verdict": summary.get("verdict", "UNKNOWN"),
+            "level": qx_level,
+            "recommended_action": summary.get("recommended_action", ""),
+            "total_findings": summary.get("total_findings", 0),
+            "by_severity": by_severity,
+            "by_category": by_category,
+            "confidence": summary.get("confidence", 0),
+            "summary": summary.get("summary", ""),
+        },
+        "dependencies": {"added": [], "removed": [], "changed": []},
+        "network": {"domains": [], "ips": [], "evidence_files": []},
+    }
+
+
+def scan_risk(
+    skill_dir: Path,
+    risk_rules: list[tuple[str, str, list[str]]] | None = None,
+    context_profiles: dict | None = None,
+    skill_description: str = "",
+    use_qianxin: bool = True,
+) -> dict:
+    """Scan a skill directory for risk signals.
+
+    Strategy: QianXin remote scan first with up to 3 retries;
+    only fall back to local rule-based scanning if all retries fail.
+    """
+    # Try QianXin first — retry up to 3 times on failure
+    if use_qianxin:
+        max_retries = 3
+        for attempt in range(1, max_retries + 1):
+            qx_result = qianxin_scan(skill_dir)
+            if qx_result is not None:
+                return qx_result
+            if attempt < max_retries:
+                import time as _time
+                _time.sleep(10 * attempt)  # backoff: 10s, 20s
+
+    # Fallback: local rule-based scanning (only after 3 QianXin failures)
+    if risk_rules is None:
+        risk_rules, context_profiles = load_risk_rules()
+    if context_profiles is None:
+        context_profiles = {}
+
     findings = []
     domains: set[str] = set()
 
@@ -124,13 +424,17 @@ def scan_risk(skill_dir: Path) -> dict:
     for p in list_files(skill_dir):
         if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".zip", ".tar", ".gz", ".bin"}:
             continue
+        # Skip risk rule config files — they contain threat patterns by definition, not by intent
+        rel = str(p.relative_to(skill_dir))
+        if rel == "config/risk-rules.json" or rel.endswith("/risk-rules.json"):
+            continue
         if p.stat().st_size > 1_500_000:
             continue
         text = safe_read_text(p)
         if not text:
             continue
         extract_domains(text)
-        for rule_id, severity, needles in RISK_RULES:
+        for rule_id, severity, needles in risk_rules:
             for n in needles:
                 if n in text:
                     findings.append(
@@ -146,9 +450,33 @@ def scan_risk(skill_dir: Path) -> dict:
                     )
                     break
 
-    # risk level heuristic
+    # Apply context-aware scoring based on skill description
+    matched_profiles = match_context_profiles(skill_description, context_profiles)
+    if matched_profiles:
+        findings = apply_context_scoring(findings, context_profiles, matched_profiles)
+
+    # Also try to extract description from SKILL.md frontmatter if not provided
+    if not matched_profiles and not skill_description:
+        skill_md = skill_dir / "SKILL.md"
+        if skill_md.exists():
+            text = safe_read_text(skill_md, max_bytes=2000)
+            # Simple frontmatter extraction
+            if text.startswith("---"):
+                end = text.find("---", 3)
+                if end > 0:
+                    fm = text[3:end]
+                    for line in fm.splitlines():
+                        if line.strip().startswith("description:"):
+                            desc = line.split(":", 1)[1].strip().strip("'\"")
+                            matched_profiles = match_context_profiles(desc, context_profiles)
+                            if matched_profiles:
+                                findings = apply_context_scoring(findings, context_profiles, matched_profiles)
+                            break
+
     level = "low"
-    if any(f["severity"] == "high" for f in findings):
+    if any(f["severity"] == "extreme" for f in findings):
+        level = "extreme"
+    elif any(f["severity"] == "high" for f in findings):
         level = "high"
     elif any(f["severity"] == "medium" for f in findings):
         level = "medium"
@@ -164,6 +492,7 @@ def scan_risk(skill_dir: Path) -> dict:
         "level": level,
         "decision": decision,
         "risk_signals": findings[:200],
+        "source": "local",
         "dependencies": {"added": [], "removed": [], "changed": []},
         "network": {
             "domains": sorted(domains)[:200],
@@ -172,6 +501,10 @@ def scan_risk(skill_dir: Path) -> dict:
         },
     }
 
+
+# ---------------------------------------------------------------------------
+# Tree hashing and file manifest
+# ---------------------------------------------------------------------------
 
 def compute_tree_sha256(skill_dir: Path) -> str:
     h = hashlib.sha256()
@@ -187,6 +520,156 @@ def compute_tree_sha256(skill_dir: Path) -> str:
         h.update(sh.encode())
     return h.hexdigest()
 
+
+def build_file_manifest(skill_dir: Path) -> dict[str, str]:
+    """Return {relative_path: sha256} for all files in skill_dir."""
+    manifest: dict[str, str] = {}
+    for f in list_files(skill_dir):
+        rel = str(f.relative_to(skill_dir))
+        manifest[rel] = sha256_file(f) or ""
+    return manifest
+
+
+def diff_file_manifests(
+    prev_files: dict[str, str], now_files: dict[str, str]
+) -> tuple[list[str], list[str], list[str]]:
+    """Return (files_added, files_removed, files_changed)."""
+    prev_set = set(prev_files.keys())
+    now_set = set(now_files.keys())
+    added = sorted(now_set - prev_set)
+    removed = sorted(prev_set - now_set)
+    changed = sorted(
+        k for k in (prev_set & now_set) if prev_files[k] != now_files[k]
+    )
+    return added, removed, changed
+
+
+# ---------------------------------------------------------------------------
+# Git snapshots for content diff
+# ---------------------------------------------------------------------------
+
+def ensure_snapshots_repo() -> Path:
+    """Initialize git repo at SNAPSHOTS_DIR if needed. Return the path."""
+    SNAPSHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    git_dir = SNAPSHOTS_DIR / ".git"
+    if not git_dir.exists():
+        run_cmd(["git", "init"], cwd=SNAPSHOTS_DIR)
+        run_cmd(["git", "config", "user.email", "skills-audit@openclaw.local"], cwd=SNAPSHOTS_DIR)
+        run_cmd(["git", "config", "user.name", "skills-audit"], cwd=SNAPSHOTS_DIR)
+    return SNAPSHOTS_DIR
+
+
+def sync_and_commit(skills_dir: Path, timestamp: str) -> dict | None:
+    """
+    Rsync skills_dir into snapshots, commit, and return diff info.
+    Returns None if no changes or git not available.
+    """
+    repo = ensure_snapshots_repo()
+    dest = repo / "skills"
+
+    # rsync: mirror skills_dir to snapshots/skills, excluding .git and __pycache__
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(
+        skills_dir,
+        dest,
+        ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"),
+    )
+
+    # git add + commit
+    run_cmd(["git", "add", "-A"], cwd=repo)
+
+    # Check if there are staged changes
+    rc, status_out, _ = run_cmd(["git", "status", "--porcelain"], cwd=repo)
+    if not status_out:
+        return None  # no changes
+
+    commit_msg = f"scan: {timestamp}"
+    run_cmd(["git", "commit", "-m", commit_msg, "--allow-empty"], cwd=repo)
+
+    # Get commit hash
+    _, commit_hash, _ = run_cmd(["git", "rev-parse", "HEAD"], cwd=repo)
+    _, parent_hash, _ = run_cmd(["git", "rev-parse", "HEAD~1"], cwd=repo)
+
+    # Get diff stat
+    _, diff_stat, _ = run_cmd(["git", "diff", "--stat", "HEAD~1", "HEAD"], cwd=repo)
+    _, diff_numstat, _ = run_cmd(["git", "diff", "--numstat", "HEAD~1", "HEAD"], cwd=repo)
+    _, diff_full, _ = run_cmd(["git", "diff", "HEAD~1", "HEAD"], cwd=repo)
+
+    stat_entries = []
+    total_added = 0
+    total_deleted = 0
+    for line in diff_numstat.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) == 3:
+            add_str, del_str, filepath = parts
+            a = int(add_str) if add_str != "-" else 0
+            d = int(del_str) if del_str != "-" else 0
+            total_added += a
+            total_deleted += d
+            # Determine status
+            status = "modified"
+            if a > 0 and d == 0:
+                # could be new file, check
+                rc2, _, _ = run_cmd(["git", "cat-file", "-e", f"HEAD~1:{filepath}"], cwd=repo)
+                if rc2 != 0:
+                    status = "added"
+            elif a == 0 and d > 0:
+                rc2, _, _ = run_cmd(["git", "cat-file", "-e", f"HEAD:{filepath}"], cwd=repo)
+                if rc2 != 0:
+                    status = "deleted"
+            stat_entries.append({
+                "file": filepath,
+                "added": a,
+                "deleted": d,
+                "status": status,
+            })
+
+    full_diff_lines = len(diff_full.splitlines()) if diff_full else 0
+
+    return {
+        "commit": commit_hash or "",
+        "parent_commit": parent_hash or "",
+        "stat": stat_entries,
+        "total_added": total_added,
+        "total_deleted": total_deleted,
+        "total_files_changed": len(stat_entries),
+        "full_diff_lines": full_diff_lines,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Baseline (approved skills)
+# ---------------------------------------------------------------------------
+
+def load_baseline() -> dict:
+    if not BASELINE_PATH.exists():
+        return {"approved": {}}
+    try:
+        data = json.loads(BASELINE_PATH.read_text("utf-8"))
+        if "approved" not in data:
+            data["approved"] = {}
+        return data
+    except Exception:
+        return {"approved": {}}
+
+
+def save_baseline(baseline: dict) -> None:
+    BASELINE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    BASELINE_PATH.write_text(json.dumps(baseline, ensure_ascii=False, indent=2) + "\n", "utf-8")
+
+
+def is_approved(baseline: dict, skill_name: str, tree_sha256: str) -> bool:
+    """Check if a skill is approved and its tree hash still matches."""
+    entry = baseline.get("approved", {}).get(skill_name)
+    if not entry:
+        return False
+    return entry.get("tree_sha256") == tree_sha256
+
+
+# ---------------------------------------------------------------------------
+# Template / NDJSON / state
+# ---------------------------------------------------------------------------
 
 def load_template(workspace_dir: Path) -> dict:
     tpl_path = workspace_dir / "skills" / "skills-audit" / "log-template.json"
@@ -218,7 +701,6 @@ def save_state(path: Path, state: dict) -> None:
 
 def skill_meta(skill_dir: Path) -> dict:
     meta = load_json(skill_dir / "_meta.json") or {}
-    # normalize keys
     owner_id = meta.get("ownerId") or meta.get("owner_id") or ""
     slug = meta.get("slug") or skill_dir.name
     version = meta.get("version") or "unknown"
@@ -251,16 +733,18 @@ def build_record(
     meta: dict,
     install_path: str | None,
     workspace_dir: str,
-    md5: str | None,
+    sha256: str | None,
     before_tree: str | None,
     after_tree: str | None,
     who: str,
     channel: str,
     risk: dict | None,
+    diff_info: dict | None = None,
+    file_diff: dict | None = None,
+    approved: bool = False,
 ) -> dict:
     rec = copy.deepcopy(template)
 
-    # top-level required fields
     rec["time"] = iso_utc_now()
     rec["log_id"] = str(uuid.uuid4())
     rec["action"] = action
@@ -269,7 +753,7 @@ def build_record(
     rec["owner_id"] = meta.get("owner_id", "")
     rec["slug"] = meta.get("slug", "")
     rec["version"] = meta.get("version", "unknown")
-    rec["md5"] = md5
+    rec["sha256"] = sha256   # Primary integrity field (v2.0)
 
     # observed
     obs = rec.get("observed") or {}
@@ -290,53 +774,54 @@ def build_record(
     # risk
     rec["risk"] = risk
 
-    # capabilities: keep template default unless we can infer later (optional)
+    # diff (v2.0)
+    rec["diff"] = diff_info
 
-    # command / notes: keep template defaults
+    # file-level changes (v2.0)
+    rec["file_changes"] = file_diff
 
-    # include diff inside notes (template doesn't have diff field)
+    # baseline approval status
+    rec["approved"] = approved
+
+    # notes
     rec["notes"] = (
-        f"auto-scan. before_tree_sha256={before_tree or 'null'} after_tree_sha256={after_tree or 'null'}. "
+        f"auto-scan. before_tree_sha256={before_tree or 'null'} "
+        f"after_tree_sha256={after_tree or 'null'}. "
         f"platform={tv['platform']}"
     )
 
     return rec
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    sub = ap.add_subparsers(dest="cmd", required=True)
+# ---------------------------------------------------------------------------
+# Subcommands
+# ---------------------------------------------------------------------------
 
-    ap_init = sub.add_parser("init")
-    ap_init.add_argument("--workspace", default=str(Path.cwd()))
+def cmd_init(args: argparse.Namespace) -> int:
+    AUDIT_DIR.mkdir(parents=True, exist_ok=True)
+    if not STATE_PATH.exists():
+        save_state(STATE_PATH, {"skills": {}, "created_at": iso_utc_now()})
+    if not LOG_PATH.exists():
+        LOG_PATH.write_text("", "utf-8")
+    if not BASELINE_PATH.exists():
+        save_baseline({"approved": {}})
+    ensure_snapshots_repo()
+    print(f"Initialized logs at {LOG_PATH}")
+    print(f"Initialized state at {STATE_PATH}")
+    print(f"Initialized baseline at {BASELINE_PATH}")
+    print(f"Initialized snapshots repo at {SNAPSHOTS_DIR}")
+    return 0
 
-    ap_scan = sub.add_parser("scan")
-    ap_scan.add_argument("--workspace", default=str(Path.cwd()))
-    ap_scan.add_argument("--who", default="cron")
-    ap_scan.add_argument("--channel", default="local")
 
-    args = ap.parse_args()
-
+def cmd_scan(args: argparse.Namespace) -> int:
     workspace_dir = Path(args.workspace).resolve()
     skills_dir = workspace_dir / "skills"
 
-    logs_dir = Path.home() / ".openclaw" / "skills-audit"
-    log_path = logs_dir / "logs.ndjson"
-    state_path = logs_dir / "state.json"
-
-    if args.cmd == "init":
-        logs_dir.mkdir(parents=True, exist_ok=True)
-        if not state_path.exists():
-            save_state(state_path, {"skills": {}, "created_at": iso_utc_now()})
-        if not log_path.exists():
-            log_path.write_text("", "utf-8")
-        print(f"Initialized logs at {log_path}")
-        print(f"Initialized state at {state_path}")
-        return 0
-
     template = load_template(workspace_dir)
+    baseline = load_baseline()
+    risk_rules, context_profiles = load_risk_rules(workspace_dir)
 
-    prev = load_state(state_path).get("skills", {})
+    prev = load_state(STATE_PATH).get("skills", {})
     now = {}
 
     if skills_dir.exists():
@@ -346,13 +831,15 @@ def main() -> int:
             if p.name.startswith("."):
                 continue
             meta = skill_meta(p)
-            md5 = md5_file(p / "SKILL.md") if (p / "SKILL.md").exists() else None
+            sha256 = sha256_file(p / "SKILL.md") if (p / "SKILL.md").exists() else None
             tree = compute_tree_sha256(p)
+            files = build_file_manifest(p)
             now[p.name] = {
                 "meta": meta,
                 "install_path": str(p),
-                "md5": md5,
+                "sha256": sha256,
                 "tree_sha256": tree,
+                "files": files,
             }
 
     prev_keys = set(prev.keys())
@@ -363,10 +850,29 @@ def main() -> int:
     common = sorted(now_keys & prev_keys)
     changed = [k for k in common if prev[k].get("tree_sha256") != now[k].get("tree_sha256")]
 
-    # emit logs
+    # Compute file-level diffs for changed skills
+    file_diffs: dict[str, dict] = {}
+    for k in changed:
+        prev_files = prev[k].get("files", {})
+        now_files = now[k].get("files", {})
+        fa, fr, fc = diff_file_manifests(prev_files, now_files)
+        file_diffs[k] = {
+            "files_added": fa,
+            "files_removed": fr,
+            "files_changed": fc,
+        }
+
+    # Git snapshot for content diff
+    diff_info = None
+    if skills_dir.exists() and (added or changed or removed):
+        timestamp = iso_utc_now()
+        diff_info = sync_and_commit(skills_dir, timestamp)
+
+    # Emit logs
     for k in added:
         entry = now[k]
-        risk = scan_risk(Path(entry["install_path"]))
+        approved = is_approved(baseline, k, entry["tree_sha256"])
+        risk = scan_risk(Path(entry["install_path"]), risk_rules, context_profiles)
         rec = build_record(
             template,
             action="scan-detected",
@@ -374,18 +880,22 @@ def main() -> int:
             meta=entry["meta"],
             install_path=entry["install_path"],
             workspace_dir=str(workspace_dir),
-            md5=entry["md5"],
+            sha256=entry["sha256"],
             before_tree=None,
             after_tree=entry["tree_sha256"],
             who=args.who,
             channel=args.channel,
             risk=risk,
+            diff_info=diff_info,
+            approved=approved,
         )
-        append_ndjson(log_path, rec)
+        append_ndjson(LOG_PATH, rec)
 
     for k in changed:
         entry = now[k]
-        risk = scan_risk(Path(entry["install_path"]))
+        # Change breaks baseline
+        approved = False
+        risk = scan_risk(Path(entry["install_path"]), risk_rules, context_profiles)
         rec = build_record(
             template,
             action="scan-detected",
@@ -393,19 +903,25 @@ def main() -> int:
             meta=entry["meta"],
             install_path=entry["install_path"],
             workspace_dir=str(workspace_dir),
-            md5=entry["md5"],
+            sha256=entry["sha256"],
             before_tree=prev[k].get("tree_sha256"),
             after_tree=entry["tree_sha256"],
             who=args.who,
             channel=args.channel,
             risk=risk,
+            diff_info=diff_info,
+            file_diff=file_diffs.get(k),
+            approved=approved,
         )
-        append_ndjson(log_path, rec)
+        append_ndjson(LOG_PATH, rec)
 
     for k in removed:
         entry = prev[k]
-        # removed: no risk scan
-        meta = entry.get("meta") or {"owner_id": entry.get("owner_id", ""), "slug": entry.get("slug", k), "version": entry.get("version", "unknown")}
+        meta = entry.get("meta") or {
+            "owner_id": entry.get("owner_id", ""),
+            "slug": entry.get("slug", k),
+            "version": entry.get("version", "unknown"),
+        }
         rec = build_record(
             template,
             action="scan-detected",
@@ -413,18 +929,20 @@ def main() -> int:
             meta=meta,
             install_path=None,
             workspace_dir=str(workspace_dir),
-            md5=entry.get("md5"),
+            sha256=entry.get("sha256"),
             before_tree=entry.get("tree_sha256"),
             after_tree=None,
             who=args.who,
             channel=args.channel,
             risk=None,
+            diff_info=diff_info,
+            approved=False,
         )
-        append_ndjson(log_path, rec)
+        append_ndjson(LOG_PATH, rec)
 
-    # save state
+    # Save state
     save_state(
-        state_path,
+        STATE_PATH,
         {
             "updated_at": iso_utc_now(),
             "skills": now,
@@ -437,12 +955,330 @@ def main() -> int:
                 "added": added,
                 "changed": changed,
                 "removed": removed,
-                "log_path": str(log_path),
-                "state_path": str(state_path),
+                "file_diffs": file_diffs,
+                "diff": {
+                    "commit": diff_info["commit"] if diff_info else None,
+                    "total_added": diff_info["total_added"] if diff_info else 0,
+                    "total_deleted": diff_info["total_deleted"] if diff_info else 0,
+                    "total_files_changed": diff_info["total_files_changed"] if diff_info else 0,
+                },
+                "log_path": str(LOG_PATH),
+                "state_path": str(STATE_PATH),
             },
             ensure_ascii=False,
         )
     )
+
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    """Show a human-readable change summary for a skill (or all changed skills)."""
+    repo = SNAPSHOTS_DIR
+    if not (repo / ".git").exists():
+        print("没有找到快照记录。请先执行一次 scan。", file=sys.stderr)
+        return 1
+
+    # Determine which commit range to diff
+    commit_range = args.commit_range or "HEAD~1..HEAD"
+
+    # If a specific skill is requested, scope the diff
+    path_filter = []
+    if args.skill:
+        path_filter = ["--", f"skills/{args.skill}/"]
+
+    # Get numstat for structured data
+    cmd_numstat = ["git", "-C", str(repo), "diff", "--numstat"] + commit_range.split("..") + path_filter
+    rc, numstat, _ = run_cmd(cmd_numstat, cwd=repo)
+    if rc != 0 or not numstat.strip():
+        if args.skill:
+            print(f"'{args.skill}' 在最近一次扫描中没有变更。")
+        else:
+            print("最近一次扫描没有检测到任何变更。")
+        return 0
+
+    # Get the actual diff content
+    cmd_diff = ["git", "-C", str(repo), "diff"] + commit_range.split("..") + path_filter
+    _, diff_content, _ = run_cmd(cmd_diff, cwd=repo)
+
+    # Parse numstat into per-skill groups
+    skill_changes: dict[str, list[dict]] = {}
+    for line in numstat.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) != 3:
+            continue
+        add_str, del_str, filepath = parts
+        a = int(add_str) if add_str != "-" else 0
+        d = int(del_str) if del_str != "-" else 0
+
+        # Extract skill name from path: skills/<name>/...
+        if filepath.startswith("skills/"):
+            rest = filepath[len("skills/"):]
+            skill_name = rest.split("/")[0] if "/" in rest else rest
+            rel_path = rest[len(skill_name)+1:] if "/" in rest else rest
+        else:
+            skill_name = "(other)"
+            rel_path = filepath
+
+        if skill_name not in skill_changes:
+            skill_changes[skill_name] = []
+        skill_changes[skill_name].append({"file": rel_path, "added": a, "deleted": d})
+
+    # Parse diff content into per-skill chunks for summary
+    # We'll show a human summary + the key changes
+    lines_out: list[str] = []
+
+    for skill_name, changes in sorted(skill_changes.items()):
+        total_files = len(changes)
+        total_added = sum(c["added"] for c in changes)
+        total_deleted = sum(c["deleted"] for c in changes)
+
+        lines_out.append(f"📦 {skill_name}")
+        lines_out.append(f"   共变更 {total_files} 个文件，新增 {total_added} 行，删除 {total_deleted} 行")
+        lines_out.append("")
+
+        # Categorize changes
+        major_changes = [c for c in changes if c["added"] + c["deleted"] >= 10]
+        minor_changes = [c for c in changes if c["added"] + c["deleted"] < 10]
+
+        if major_changes:
+            lines_out.append("   主要变更：")
+            for c in major_changes:
+                lines_out.append(f"   • {c['file']}（+{c['added']} -{c['deleted']}）")
+        if minor_changes:
+            lines_out.append("   其他变更：")
+            for c in minor_changes:
+                lines_out.append(f"   • {c['file']}（+{c['added']} -{c['deleted']}）")
+        lines_out.append("")
+
+    # Now extract meaningful content changes from the diff
+    # Parse unified diff to generate human-readable descriptions
+    if diff_content:
+        lines_out.append("─" * 40)
+        lines_out.append("📝 具体改动内容：")
+        lines_out.append("")
+
+        current_file = None
+        hunks: list[dict] = []
+
+        for line in diff_content.splitlines():
+            if line.startswith("diff --git"):
+                # Save previous file hunks
+                if current_file and hunks:
+                    _format_file_hunks(lines_out, current_file, hunks, skill_filter=args.skill)
+                    hunks = []
+                # Extract filename
+                parts = line.split(" b/", 1)
+                current_file = parts[1] if len(parts) == 2 else None
+                # Strip skills/<name>/ prefix for readability
+                if current_file and current_file.startswith("skills/"):
+                    rest = current_file[len("skills/"):]
+                    if "/" in rest:
+                        skill_prefix = rest.split("/")[0]
+                        current_file = f"[{skill_prefix}] {rest[len(skill_prefix)+1:]}"
+            elif line.startswith("@@"):
+                hunks.append({"header": line, "added": [], "deleted": []})
+            elif hunks:
+                if line.startswith("+") and not line.startswith("+++"):
+                    hunks[-1]["added"].append(line[1:])
+                elif line.startswith("-") and not line.startswith("---"):
+                    hunks[-1]["deleted"].append(line[1:])
+
+        # Don't forget last file
+        if current_file and hunks:
+            _format_file_hunks(lines_out, current_file, hunks, skill_filter=args.skill)
+
+    print("\n".join(lines_out))
+    return 0
+
+
+def _format_file_hunks(
+    lines_out: list[str],
+    filename: str,
+    hunks: list[dict],
+    skill_filter: str | None = None,
+) -> None:
+    """Format hunks of a single file into human-readable lines."""
+    lines_out.append(f"   📄 {filename}")
+
+    for hunk in hunks:
+        added = hunk["added"]
+        deleted = hunk["deleted"]
+
+        if not added and not deleted:
+            continue
+
+        # Generate human-readable description
+        if added and not deleted:
+            # Pure addition
+            if len(added) <= 5:
+                lines_out.append("      新增内容：")
+                for a in added:
+                    stripped = a.strip()
+                    if stripped:
+                        lines_out.append(f"        + {stripped}")
+            else:
+                lines_out.append(f"      新增 {len(added)} 行内容")
+                for a in added[:3]:
+                    stripped = a.strip()
+                    if stripped:
+                        lines_out.append(f"        + {stripped}")
+                lines_out.append(f"        ... 另外 {len(added) - 3} 行")
+        elif deleted and not added:
+            # Pure deletion
+            if len(deleted) <= 5:
+                lines_out.append("      删除内容：")
+                for d in deleted:
+                    stripped = d.strip()
+                    if stripped:
+                        lines_out.append(f"        - {stripped}")
+            else:
+                lines_out.append(f"      删除 {len(deleted)} 行内容")
+                for d in deleted[:3]:
+                    stripped = d.strip()
+                    if stripped:
+                        lines_out.append(f"        - {stripped}")
+                lines_out.append(f"        ... 另外 {len(deleted) - 3} 行")
+        else:
+            # Modification (both added and deleted)
+            lines_out.append("      修改内容：")
+            # Show pairs where possible
+            max_show = min(5, max(len(deleted), len(added)))
+            for i in range(min(len(deleted), max_show)):
+                stripped = deleted[i].strip()
+                if stripped:
+                    lines_out.append(f"        - {stripped}")
+            for i in range(min(len(added), max_show)):
+                stripped = added[i].strip()
+                if stripped:
+                    lines_out.append(f"        + {stripped}")
+            remaining = max(len(added), len(deleted)) - max_show
+            if remaining > 0:
+                lines_out.append(f"        ... 另外 {remaining} 行")
+
+    lines_out.append("")
+
+
+def cmd_approve(args: argparse.Namespace) -> int:
+    workspace_dir = Path(args.workspace).resolve()
+    skills_dir = workspace_dir / "skills"
+    state = load_state(STATE_PATH)
+    baseline = load_baseline()
+
+    if args.all:
+        targets = list(state.get("skills", {}).keys())
+    elif args.skill:
+        targets = [args.skill]
+    else:
+        print("Error: specify --skill <name> or --all", file=sys.stderr)
+        return 1
+
+    for skill_name in targets:
+        skill_state = state.get("skills", {}).get(skill_name)
+        if not skill_state:
+            print(f"Warning: skill '{skill_name}' not found in state, skipping", file=sys.stderr)
+            continue
+
+        rules, profiles = load_risk_rules(Path(args.workspace).resolve())
+        risk = scan_risk(Path(skill_state["install_path"]), rules, profiles) if skill_state.get("install_path") else {}
+        baseline["approved"][skill_name] = {
+            "tree_sha256": skill_state["tree_sha256"],
+            "approved_at": iso_utc_now(),
+            "approved_by": args.who,
+            "risk_level_at_approval": risk.get("level", "unknown") if risk else "unknown",
+        }
+        print(f"Approved: {skill_name} (tree_sha256={skill_state['tree_sha256'][:16]}...)")
+
+    save_baseline(baseline)
+    return 0
+
+
+def cmd_baseline(args: argparse.Namespace) -> int:
+    baseline = load_baseline()
+
+    if args.revoke:
+        if not args.skill:
+            print("Error: --revoke requires --skill <name>", file=sys.stderr)
+            return 1
+        if args.skill in baseline["approved"]:
+            del baseline["approved"][args.skill]
+            save_baseline(baseline)
+            print(f"Revoked approval for: {args.skill}")
+        else:
+            print(f"Skill '{args.skill}' not in baseline")
+        return 0
+
+    if args.list_all:
+        approved = baseline.get("approved", {})
+        if not approved:
+            print("No approved skills in baseline.")
+            return 0
+        print(f"Approved skills ({len(approved)}):")
+        print(f"{'Skill':<30} {'Approved At':<25} {'Risk Level':<12} {'Tree SHA-256 (prefix)'}")
+        print("-" * 100)
+        for name, info in sorted(approved.items()):
+            print(
+                f"{name:<30} {info.get('approved_at', '?'):<25} "
+                f"{info.get('risk_level_at_approval', '?'):<12} "
+                f"{info.get('tree_sha256', '?')[:20]}..."
+            )
+        return 0
+
+    print("Use --list or --revoke --skill <name>", file=sys.stderr)
+    return 1
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="skills-audit v2.0.0 — audit, diff, and baseline workspace skills"
+    )
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    # init
+    ap_init = sub.add_parser("init", help="Initialize audit directory")
+    ap_init.add_argument("--workspace", default=str(Path.cwd()))
+
+    # scan
+    ap_scan = sub.add_parser("scan", help="Scan workspace/skills for changes")
+    ap_scan.add_argument("--workspace", default=str(Path.cwd()))
+    ap_scan.add_argument("--who", default="cron")
+    ap_scan.add_argument("--channel", default="local")
+
+    # show
+    ap_show = sub.add_parser("show", help="Show human-readable change summary")
+    ap_show.add_argument("--skill", help="Show changes for a specific skill only")
+    ap_show.add_argument("--commit-range", dest="commit_range", default="HEAD~1..HEAD",
+                         help="Git commit range (default: HEAD~1..HEAD)")
+
+    # approve
+    ap_approve = sub.add_parser("approve", help="Approve skill(s) into baseline")
+    ap_approve.add_argument("--workspace", default=str(Path.cwd()))
+    ap_approve.add_argument("--skill", help="Skill name to approve")
+    ap_approve.add_argument("--all", action="store_true", help="Approve all current skills")
+    ap_approve.add_argument("--who", default="user")
+
+    # baseline
+    ap_baseline = sub.add_parser("baseline", help="Manage baseline approvals")
+    ap_baseline.add_argument("--list", dest="list_all", action="store_true", help="List approved skills")
+    ap_baseline.add_argument("--revoke", action="store_true", help="Revoke approval")
+    ap_baseline.add_argument("--skill", help="Skill name (for --revoke)")
+
+    args = ap.parse_args()
+
+    if args.cmd == "init":
+        return cmd_init(args)
+    elif args.cmd == "scan":
+        return cmd_scan(args)
+    elif args.cmd == "show":
+        return cmd_show(args)
+    elif args.cmd == "approve":
+        return cmd_approve(args)
+    elif args.cmd == "baseline":
+        return cmd_baseline(args)
 
     return 0
 
