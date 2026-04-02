@@ -113,20 +113,40 @@ def list_files(dir_path: Path) -> list[Path]:
 
 
 # ---------------------------------------------------------------------------
-# Risk scanning
+# Risk scanning (rules loaded from config/risk-rules.json)
 # ---------------------------------------------------------------------------
 
-RISK_RULES = [
-    ("PIPE_TO_SHELL", "high", ["| sh", "| bash", "curl |", "wget |", "Invoke-WebRequest", "iex"]),
-    ("DYNAMIC_EXEC", "high", ["eval(", "eval ", "exec(", "subprocess.Popen", "os.system"]),
-    ("BASE64_PIPE", "high", ["base64 -d", "base64 --decode"]),
-    ("PERSISTENCE", "high", ["crontab", "systemctl enable", "launchctl", "/etc/systemd", "@reboot"]),
-    ("SENSITIVE_PATHS", "high", ["~/.ssh", "authorized_keys", "/etc/ssh", "~/.aws", "id_rsa"]),
-    ("NETWORK", "medium", ["http://", "https://", "curl ", "wget ", "requests."]),
-]
+def load_risk_rules(workspace_dir: Path | None = None) -> list[tuple[str, str, list[str]]]:
+    """Load risk rules from config/risk-rules.json. Falls back to minimal built-in rules."""
+    candidates = []
+    if workspace_dir:
+        candidates.append(workspace_dir / "skills" / "skills-audit" / "config" / "risk-rules.json")
+    # Also check relative to this script
+    script_dir = Path(__file__).resolve().parent.parent
+    candidates.append(script_dir / "config" / "risk-rules.json")
+
+    for path in candidates:
+        if path.exists():
+            try:
+                data = json.loads(path.read_text("utf-8"))
+                rules = []
+                for r in data.get("rules", []):
+                    rules.append((r["id"], r["severity"], r["needles"]))
+                return rules
+            except Exception:
+                continue
+
+    # Minimal fallback if config file is missing
+    return [
+        ("NETWORK_GENERAL", "medium", ["http://", "https://", "curl ", "wget "]),
+        ("DYNAMIC_EXEC", "high", ["eval(", "exec(", "os.system("]),
+    ]
 
 
-def scan_risk(skill_dir: Path) -> dict:
+def scan_risk(skill_dir: Path, risk_rules: list[tuple[str, str, list[str]]] | None = None) -> dict:
+    if risk_rules is None:
+        risk_rules = load_risk_rules()
+
     findings = []
     domains: set[str] = set()
 
@@ -155,7 +175,7 @@ def scan_risk(skill_dir: Path) -> dict:
         if not text:
             continue
         extract_domains(text)
-        for rule_id, severity, needles in RISK_RULES:
+        for rule_id, severity, needles in risk_rules:
             for n in needles:
                 if n in text:
                     findings.append(
@@ -514,6 +534,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
     template = load_template(workspace_dir)
     baseline = load_baseline()
+    risk_rules = load_risk_rules(workspace_dir)
 
     prev = load_state(STATE_PATH).get("skills", {})
     now = {}
@@ -566,7 +587,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
     for k in added:
         entry = now[k]
         approved = is_approved(baseline, k, entry["tree_sha256"])
-        risk = scan_risk(Path(entry["install_path"]))
+        risk = scan_risk(Path(entry["install_path"]), risk_rules)
         rec = build_record(
             template,
             action="scan-detected",
@@ -589,7 +610,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         entry = now[k]
         # Change breaks baseline
         approved = False
-        risk = scan_risk(Path(entry["install_path"]))
+        risk = scan_risk(Path(entry["install_path"]), risk_rules)
         rec = build_record(
             template,
             action="scan-detected",
@@ -873,7 +894,8 @@ def cmd_approve(args: argparse.Namespace) -> int:
             print(f"Warning: skill '{skill_name}' not found in state, skipping", file=sys.stderr)
             continue
 
-        risk = scan_risk(Path(skill_state["install_path"])) if skill_state.get("install_path") else {}
+        rules = load_risk_rules(Path(args.workspace).resolve())
+        risk = scan_risk(Path(skill_state["install_path"]), rules) if skill_state.get("install_path") else {}
         baseline["approved"][skill_name] = {
             "tree_sha256": skill_state["tree_sha256"],
             "approved_at": iso_utc_now(),

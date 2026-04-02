@@ -1,0 +1,273 @@
+{
+  "_comment": "skills-audit risk scanning rules. Edit this file to customize threat detection.",
+  "_format": "Each rule: [rule_id, severity, [needle1, needle2, ...]]",
+  "_severities": "low | medium | high | extreme",
+
+  "rules": [
+    {
+      "id": "PIPE_TO_SHELL",
+      "severity": "high",
+      "description": "Piping untrusted input to a shell interpreter",
+      "needles": [
+        "| sh", "| bash", "| zsh", "| ksh", "| dash",
+        "| /bin/sh", "| /bin/bash", "| /bin/zsh",
+        "curl |", "wget |", "fetch |",
+        "Invoke-WebRequest", "Invoke-Expression", "iex",
+        "iwr ", "Start-Process", "powershell -e",
+        "powershell -enc", "powershell -Command",
+        "cmd /c", "cmd.exe /c"
+      ]
+    },
+    {
+      "id": "DYNAMIC_EXEC",
+      "severity": "high",
+      "description": "Dynamic code execution or process spawning",
+      "needles": [
+        "eval(", "eval ", "exec(", "compile(",
+        "subprocess.Popen", "subprocess.call", "subprocess.run",
+        "os.system(", "os.popen(", "os.exec",
+        "os.spawn", "os.fork(", "os.kill(",
+        "commands.getoutput", "commands.getstatusoutput",
+        "__import__(", "importlib.import_module",
+        "ctypes.CDLL", "ctypes.cdll",
+        "Runtime.getRuntime().exec",
+        "ProcessBuilder",
+        "child_process.exec", "child_process.spawn",
+        "Function(", "new Function(",
+        "setTimeout(", "setInterval(",
+        "vm.runInNewContext", "vm.runInThisContext",
+        "pickle.loads", "pickle.load(",
+        "yaml.load(", "yaml.unsafe_load",
+        "marshal.loads", "shelve.open",
+        "dill.loads"
+      ]
+    },
+    {
+      "id": "BASE64_OBFUSCATION",
+      "severity": "high",
+      "description": "Base64 encoding/decoding used to obfuscate payloads",
+      "needles": [
+        "base64 -d", "base64 --decode",
+        "base64 -w0", "base64 -e",
+        "atob(", "btoa(",
+        "b64decode", "b64encode",
+        "base64.decodebytes", "base64.b64decode",
+        "Buffer.from(", "toString('base64')",
+        "[Convert]::FromBase64String",
+        "[System.Convert]::FromBase64String",
+        "echo|base64", "printf|base64"
+      ]
+    },
+    {
+      "id": "PERSISTENCE",
+      "severity": "high",
+      "description": "Mechanisms for persistent execution or scheduled tasks",
+      "needles": [
+        "crontab", "cron.d/", "/etc/cron",
+        "systemctl enable", "systemctl start",
+        "systemd/system/", "/etc/systemd",
+        "launchctl", "LaunchAgents", "LaunchDaemons",
+        "com.apple.loginitems",
+        "@reboot",
+        "chkconfig", "update-rc.d", "rc.local",
+        "schtasks", "Register-ScheduledTask",
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
+        "autostart", ".bashrc", ".bash_profile", ".zshrc", ".profile",
+        "/etc/init.d/", "/etc/rc.d/",
+        "XDG_CONFIG_HOME/autostart",
+        "systemd --user"
+      ]
+    },
+    {
+      "id": "SENSITIVE_PATHS",
+      "severity": "high",
+      "description": "Access to sensitive files, credentials, or key material",
+      "needles": [
+        "~/.ssh", "/.ssh/", "authorized_keys", "known_hosts", "id_rsa", "id_ed25519", "id_ecdsa",
+        "/etc/ssh", "/etc/shadow", "/etc/passwd", "/etc/sudoers",
+        "~/.aws", "/.aws/", "aws_access_key", "aws_secret_access",
+        "~/.gcp", "/.gcp/", "GOOGLE_APPLICATION_CREDENTIALS",
+        "~/.azure", "/.azure/",
+        "~/.kube", "/.kube/config",
+        "~/.docker", "/.docker/config.json",
+        "~/.gnupg", "/.gnupg/",
+        "~/.npmrc", "~/.pypirc", "~/.gem/credentials",
+        "~/.netrc", "~/.pgpass", "~/.my.cnf",
+        "/etc/ssl/private", "/etc/pki/",
+        ".env", "credentials.json", "service_account.json",
+        "token.json", "secrets.yaml", "secrets.yml",
+        "vault.yml", "ansible-vault",
+        "~/.config/openclaw/openclaw.json",
+        "~/.openclaw/openclaw.json",
+        "private_key", "secret_key", "api_key", "apikey",
+        "access_token", "refresh_token", "bearer ",
+        "BEGIN RSA PRIVATE KEY", "BEGIN OPENSSH PRIVATE KEY",
+        "BEGIN EC PRIVATE KEY", "BEGIN PGP PRIVATE KEY",
+        "BEGIN CERTIFICATE"
+      ]
+    },
+    {
+      "id": "NETWORK_EXFILTRATION",
+      "severity": "high",
+      "description": "Data exfiltration, reverse shells, and covert network channels",
+      "needles": [
+        "bash -i >& /dev/tcp/", "bash -i >& /dev/udp/",
+        "/dev/tcp/", "/dev/udp/",
+        "nc -e", "nc -c", "ncat -e", "ncat -c",
+        "netcat -e", "netcat -c",
+        "socat exec:", "socat tcp:",
+        "reverse_tcp", "reverse_https", "meterpreter",
+        "ngrok", "serveo.net", "localtunnel",
+        "webhook.site", "requestbin", "pipedream.com",
+        "pastebin.com", "hastebin.com",
+        "transfer.sh", "file.io", "0x0.st",
+        "dns-exfil", "dnscat", "iodine",
+        "rsync ", "scp ", "sftp ",
+        "socket.connect", "socket.create_connection"
+      ]
+    },
+    {
+      "id": "NETWORK_GENERAL",
+      "severity": "medium",
+      "description": "General network access and HTTP clients",
+      "needles": [
+        "http://", "https://",
+        "curl ", "wget ", "fetch(",
+        "requests.", "requests.get", "requests.post",
+        "urllib.request", "urllib.urlopen", "urllib2",
+        "httplib", "http.client",
+        "aiohttp", "httpx.",
+        "axios.", "node-fetch",
+        "XMLHttpRequest", "fetch(",
+        "socket(", "socket.socket",
+        "paramiko", "fabric", "pexpect.spawn",
+        "ftplib", "smtplib", "poplib", "imaplib",
+        "telnetlib", "xmlrpc"
+      ]
+    },
+    {
+      "id": "FILE_SYSTEM_DANGEROUS",
+      "severity": "high",
+      "description": "Dangerous file system operations",
+      "needles": [
+        "rm -rf /", "rm -rf ~", "rm -rf /*",
+        "mkfs", "dd if=", "wipefs",
+        "shred ", "> /dev/sda", "> /dev/nvme",
+        "chmod 777", "chmod -R 777",
+        "chown root", "chattr +i",
+        "mount ", "umount ",
+        "fdisk", "parted", "lvm",
+        "Format-Volume", "Clear-Disk"
+      ]
+    },
+    {
+      "id": "PRIVILEGE_ESCALATION",
+      "severity": "high",
+      "description": "Attempts to escalate privileges or modify user accounts",
+      "needles": [
+        "sudo ", "su -", "su root",
+        "visudo", "/etc/sudoers",
+        "useradd", "usermod", "passwd ",
+        "adduser", "deluser", "groupadd",
+        "setuid", "setgid", "SUID",
+        "chmod u+s", "chmod g+s", "chmod +s",
+        "capability", "setcap ",
+        "pkexec", "doas ",
+        "runas /user:", "psexec",
+        "net user ", "net localgroup"
+      ]
+    },
+    {
+      "id": "CONTAINER_ESCAPE",
+      "severity": "extreme",
+      "description": "Container escape and host access attempts",
+      "needles": [
+        "docker.sock", "/var/run/docker",
+        "docker exec", "docker run --privileged",
+        "--pid=host", "--net=host", "--ipc=host",
+        "nsenter", "unshare -m",
+        "/proc/self/exe", "/proc/1/root",
+        "mount /proc", "mount /sys",
+        "cgroup escape", "release_agent",
+        "kubernetes.io/serviceaccount",
+        "/var/run/secrets/kubernetes.io",
+        "kubectl exec", "crictl exec"
+      ]
+    },
+    {
+      "id": "CRYPTO_MINING",
+      "severity": "extreme",
+      "description": "Cryptocurrency mining indicators",
+      "needles": [
+        "stratum+tcp://", "stratum+ssl://",
+        "xmrig", "cpuminer", "cgminer", "bfgminer",
+        "minerd", "minergate",
+        "coinhive", "cryptonight", "randomx",
+        "monero", "nicehash",
+        "pool.minexmr", "pool.supportxmr",
+        "hashrate", "nonce"
+      ]
+    },
+    {
+      "id": "CODE_INJECTION",
+      "severity": "high",
+      "description": "Code injection and template injection patterns",
+      "needles": [
+        "curl | sh", "curl | bash", "wget | sh", "wget | bash",
+        "eval \"$(curl", "eval \"$(wget",
+        "python -c \"import", "python3 -c \"import",
+        "ruby -e \"", "perl -e \"",
+        "node -e \"", "node -e '",
+        "lua -e \"",
+        "awk '{system(",
+        "sed -e 's/.*/&/e'",
+        "find . -exec",
+        "xargs sh -c",
+        "envsubst", "template injection",
+        "{{", "${", "`", "$(",
+        "SSTI", "Server-Side Template"
+      ]
+    },
+    {
+      "id": "INFORMATION_GATHERING",
+      "severity": "medium",
+      "description": "System reconnaissance and information gathering",
+      "needles": [
+        "ifconfig", "ip addr", "ip route",
+        "netstat ", "ss -", "lsof -i",
+        "nmap ", "masscan ", "zmap ",
+        "whoami", "hostname", "uname -a",
+        "cat /etc/os-release", "lsb_release",
+        "ps aux", "top -b", "htop",
+        "env", "printenv", "set |",
+        "mount |", "df -h", "lsblk",
+        "iptables -L", "firewall-cmd",
+        "systemctl list-units",
+        "dpkg -l", "rpm -qa", "pip list", "npm list -g",
+        "last ", "w ", "who ",
+        "history", ".bash_history", ".zsh_history"
+      ]
+    },
+    {
+      "id": "SUPPLY_CHAIN",
+      "severity": "medium",
+      "description": "Supply chain attack vectors — untrusted package installs",
+      "needles": [
+        "pip install ", "pip3 install ",
+        "npm install ", "npx ",
+        "yarn add ", "pnpm add ",
+        "gem install ", "cargo install ",
+        "go install ", "go get ",
+        "apt install ", "apt-get install ",
+        "yum install ", "dnf install ",
+        "brew install ", "snap install ",
+        "composer require ",
+        "dotnet add package",
+        "nuget install ",
+        "install_requires", "setup.py",
+        "package.json", "Gemfile", "Cargo.toml", "go.mod"
+      ]
+    }
+  ]
+}
