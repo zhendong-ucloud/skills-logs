@@ -212,6 +212,8 @@ QIANXIN_POLL_INTERVAL = 5       # seconds between poll requests
 # File extensions and directories to exclude from upload zip
 _ZIP_EXCLUDE_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
 _ZIP_EXCLUDE_EXTS = {".pyc", ".pyo", ".so", ".dylib", ".dll"}
+# Files that contain threat patterns by definition (rule configs), not by intent
+_ZIP_EXCLUDE_FILES = {"risk-rules.json"}
 
 
 def _zip_skill_dir(skill_dir: Path) -> bytes:
@@ -222,6 +224,8 @@ def _zip_skill_dir(skill_dir: Path) -> bytes:
             # Prune excluded directories
             dirs[:] = [d for d in dirs if d not in _ZIP_EXCLUDE_DIRS]
             for fname in files:
+                if fname in _ZIP_EXCLUDE_FILES:
+                    continue
                 fpath = Path(root) / fname
                 if fpath.suffix.lower() in _ZIP_EXCLUDE_EXTS:
                     continue
@@ -255,6 +259,8 @@ def _qianxin_upload(zip_bytes: bytes) -> str | None:
         with urlopen(req, timeout=QIANXIN_UPLOAD_TIMEOUT) as resp:
             data = json.loads(resp.read())
             return data.get("task_id")
+    except URLError:
+        return None
     except Exception:
         return None
 
