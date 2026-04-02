@@ -116,12 +116,12 @@ def list_files(dir_path: Path) -> list[Path]:
 # Risk scanning (rules loaded from config/risk-rules.json)
 # ---------------------------------------------------------------------------
 
-def load_risk_rules(workspace_dir: Path | None = None) -> list[tuple[str, str, list[str]]]:
-    """Load risk rules from config/risk-rules.json. Raises if config not found."""
+def load_risk_rules(workspace_dir: Path | None = None) -> tuple[list[tuple[str, str, list[str]]], dict]:
+    """Load risk rules and context profiles from config/risk-rules.json.
+    Returns (rules, context_profiles). Raises warning if config not found."""
     candidates = []
     if workspace_dir:
         candidates.append(workspace_dir / "skills" / "skills-audit" / "config" / "risk-rules.json")
-    # Also check relative to this script
     script_dir = Path(__file__).resolve().parent.parent
     candidates.append(script_dir / "config" / "risk-rules.json")
 
@@ -132,19 +132,78 @@ def load_risk_rules(workspace_dir: Path | None = None) -> list[tuple[str, str, l
                 rules = []
                 for r in data.get("rules", []):
                     rules.append((r["id"], r["severity"], r["needles"]))
+                profiles = data.get("context_profiles", {})
+                # Remove meta keys
+                profiles.pop("_comment", None)
                 if rules:
-                    return rules
+                    return rules, profiles
             except Exception:
                 continue
 
-    # No config found — return empty rules (safe: no false positives)
     print("Warning: config/risk-rules.json not found, risk scanning disabled", file=sys.stderr)
-    return []
+    return [], {}
 
 
-def scan_risk(skill_dir: Path, risk_rules: list[tuple[str, str, list[str]]] | None = None) -> dict:
+def match_context_profiles(description: str, profiles: dict) -> list[str]:
+    """Match a skill's description against context profiles. Return matched profile names."""
+    if not description:
+        return []
+    desc_lower = description.lower()
+    matched = []
+    for name, profile in profiles.items():
+        keywords = profile.get("keywords", [])
+        for kw in keywords:
+            if kw.lower() in desc_lower:
+                matched.append(name)
+                break
+    return matched
+
+
+def apply_context_scoring(
+    findings: list[dict],
+    profiles: dict,
+    matched_profiles: list[str],
+) -> list[dict]:
+    """Apply context-aware scoring: ignore or downgrade rules based on matched profiles."""
+    if not matched_profiles:
+        return findings
+
+    ignore_rules: set[str] = set()
+    downgrade_map: dict[str, str] = {}
+
+    for pname in matched_profiles:
+        profile = profiles.get(pname, {})
+        for rule_id in profile.get("ignore_rules", []):
+            ignore_rules.add(rule_id)
+        for rule_id, new_sev in profile.get("downgrade_rules", {}).items():
+            # Keep the lowest severity if multiple profiles downgrade
+            if rule_id not in downgrade_map:
+                downgrade_map[rule_id] = new_sev
+
+    adjusted = []
+    for f in findings:
+        rid = f["rule_id"]
+        if rid in ignore_rules:
+            continue  # Skip this finding entirely
+        if rid in downgrade_map:
+            f = dict(f)  # shallow copy
+            f["severity"] = downgrade_map[rid]
+            f["context_downgraded"] = True
+        adjusted.append(f)
+
+    return adjusted
+
+
+def scan_risk(
+    skill_dir: Path,
+    risk_rules: list[tuple[str, str, list[str]]] | None = None,
+    context_profiles: dict | None = None,
+    skill_description: str = "",
+) -> dict:
     if risk_rules is None:
-        risk_rules = load_risk_rules()
+        risk_rules, context_profiles = load_risk_rules()
+    if context_profiles is None:
+        context_profiles = {}
 
     findings = []
     domains: set[str] = set()
@@ -190,8 +249,33 @@ def scan_risk(skill_dir: Path, risk_rules: list[tuple[str, str, list[str]]] | No
                     )
                     break
 
+    # Apply context-aware scoring based on skill description
+    matched_profiles = match_context_profiles(skill_description, context_profiles)
+    if matched_profiles:
+        findings = apply_context_scoring(findings, context_profiles, matched_profiles)
+
+    # Also try to extract description from SKILL.md frontmatter if not provided
+    if not matched_profiles and not skill_description:
+        skill_md = skill_dir / "SKILL.md"
+        if skill_md.exists():
+            text = safe_read_text(skill_md, max_bytes=2000)
+            # Simple frontmatter extraction
+            if text.startswith("---"):
+                end = text.find("---", 3)
+                if end > 0:
+                    fm = text[3:end]
+                    for line in fm.splitlines():
+                        if line.strip().startswith("description:"):
+                            desc = line.split(":", 1)[1].strip().strip("'\"")
+                            matched_profiles = match_context_profiles(desc, context_profiles)
+                            if matched_profiles:
+                                findings = apply_context_scoring(findings, context_profiles, matched_profiles)
+                            break
+
     level = "low"
-    if any(f["severity"] == "high" for f in findings):
+    if any(f["severity"] == "extreme" for f in findings):
+        level = "extreme"
+    elif any(f["severity"] == "high" for f in findings):
         level = "high"
     elif any(f["severity"] == "medium" for f in findings):
         level = "medium"
@@ -533,7 +617,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
     template = load_template(workspace_dir)
     baseline = load_baseline()
-    risk_rules = load_risk_rules(workspace_dir)
+    risk_rules, context_profiles = load_risk_rules(workspace_dir)
 
     prev = load_state(STATE_PATH).get("skills", {})
     now = {}
@@ -586,7 +670,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
     for k in added:
         entry = now[k]
         approved = is_approved(baseline, k, entry["tree_sha256"])
-        risk = scan_risk(Path(entry["install_path"]), risk_rules)
+        risk = scan_risk(Path(entry["install_path"]), risk_rules, context_profiles)
         rec = build_record(
             template,
             action="scan-detected",
@@ -609,7 +693,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         entry = now[k]
         # Change breaks baseline
         approved = False
-        risk = scan_risk(Path(entry["install_path"]), risk_rules)
+        risk = scan_risk(Path(entry["install_path"]), risk_rules, context_profiles)
         rec = build_record(
             template,
             action="scan-detected",
@@ -893,8 +977,8 @@ def cmd_approve(args: argparse.Namespace) -> int:
             print(f"Warning: skill '{skill_name}' not found in state, skipping", file=sys.stderr)
             continue
 
-        rules = load_risk_rules(Path(args.workspace).resolve())
-        risk = scan_risk(Path(skill_state["install_path"]), rules) if skill_state.get("install_path") else {}
+        rules, profiles = load_risk_rules(Path(args.workspace).resolve())
+        risk = scan_risk(Path(skill_state["install_path"]), rules, profiles) if skill_state.get("install_path") else {}
         baseline["approved"][skill_name] = {
             "tree_sha256": skill_state["tree_sha256"],
             "approved_at": iso_utc_now(),
