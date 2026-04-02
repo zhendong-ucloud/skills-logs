@@ -134,7 +134,7 @@ def risk_label(level: str, source: str = "") -> str:
     }
     label = mapping.get(level, f"⚪ {level or '未知'}")
     if source == "qianxin":
-        label += " (奇安信)"
+        label += " (情报)"
     return label
 
 
