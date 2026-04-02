@@ -1,6 +1,6 @@
 ---
 name: openclaw-skills-audit
-version: 1.1.0
+version: 1.4.0
 description: Security audit + append-only logging + monitoring for OpenClaw skills (file-level diff, baseline approval, SHA-256 integrity).
 ---
 

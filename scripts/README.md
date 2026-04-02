@@ -1,4 +1,4 @@
-# skills-audit 脚本说明（v2.0.0）
+# skills-audit 脚本说明（v1.4.0）
 
 目标：在不执行任何 skill 代码的前提下，对 `workspace/skills` 做**静态审计**，并把结果写入本地 **append-only NDJSON**。
 
