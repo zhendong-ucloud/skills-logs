@@ -227,6 +227,10 @@ def scan_risk(
     for p in list_files(skill_dir):
         if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".zip", ".tar", ".gz", ".bin"}:
             continue
+        # Skip risk rule config files — they contain threat patterns by definition, not by intent
+        rel = str(p.relative_to(skill_dir))
+        if rel == "config/risk-rules.json" or rel.endswith("/risk-rules.json"):
+            continue
         if p.stat().st_size > 1_500_000:
             continue
         text = safe_read_text(p)
