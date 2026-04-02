@@ -323,19 +323,22 @@ def main() -> int:
             sections_lines.append(f"【{title}】")
             for x in items:
                 info = recent_risks.get(x, {"level": "unknown", "source": "local"})
-                if show_diff and x in changed:
+                if show_diff:
                     git_stats = get_git_diff_stat_for_skill(x)
                     n_files = len(git_stats)
-                    sections_lines.append(
-                        f"• {x}｜风险等级：{risk_label(info['level'], info['source'])}｜变更 {n_files} 个文件"
-                    )
-                    detail_lines = format_file_changes(file_diffs.get(x), git_stats, x)
-                    sections_lines.extend(detail_lines)
+                    if n_files > 0:
+                        sections_lines.append(
+                            f"• {x}｜风险等级：{risk_label(info['level'], info['source'])}｜{n_files} 个文件"
+                        )
+                        detail_lines = format_file_changes(file_diffs.get(x), git_stats, x)
+                        sections_lines.extend(detail_lines)
+                    else:
+                        sections_lines.append(f"• {x}｜风险等级：{risk_label(info['level'], info['source'])}")
                 else:
                     sections_lines.append(f"• {x}｜风险等级：{risk_label(info['level'], info['source'])}")
             sections_lines.append("")
 
-    append_section("新增", added)
+    append_section("新增", added, show_diff=True)
     append_section("变更", changed, show_diff=True)
     append_section("删除", removed)
 
