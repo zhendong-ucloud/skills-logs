@@ -340,7 +340,7 @@ def main() -> int:
 
     append_section("新增", added, show_diff=True)
     append_section("变更", changed, show_diff=True)
-    append_section("删除", removed)
+    append_section("删除", removed, show_diff=True)
 
     # Handle batch update warning
     if total_skills > 8:
