@@ -205,9 +205,10 @@ def apply_context_scoring(
 # ---------------------------------------------------------------------------
 
 QIANXIN_BASE_URL = "https://safeskill.qianxin.com"
-QIANXIN_UPLOAD_TIMEOUT = 30     # seconds for upload request
-QIANXIN_POLL_TIMEOUT = 120      # max seconds to wait for scan completion
-QIANXIN_POLL_INTERVAL = 5       # seconds between poll requests
+QIANXIN_UPLOAD_TIMEOUT = 5      # seconds for upload request
+QIANXIN_POLL_TIMEOUT = 10       # max seconds to wait for scan completion
+QIANXIN_POLL_INTERVAL = 2       # seconds between poll requests
+QIANXIN_MAX_RETRIES = 1         # per-skill remote scan attempts
 
 # File extensions and directories to exclude from upload zip
 _ZIP_EXCLUDE_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
@@ -313,7 +314,11 @@ def _map_qianxin_decision(action: str) -> str:
 
 def qianxin_scan(skill_dir: Path) -> dict | None:
     """Run a QianXin SafeSkill remote scan. Returns risk dict compatible with
-    local scan_risk() output, or None if the remote scan fails at any stage."""
+    local scan_risk() output, or None if the remote scan fails at any stage.
+
+    This path is best-effort only: callers should fall back to local scanning
+    quickly rather than block the whole cron run on remote intelligence.
+    """
     try:
         zip_bytes = _zip_skill_dir(skill_dir)
     except Exception:
@@ -382,21 +387,18 @@ def scan_risk(
 ) -> dict:
     """Scan a skill directory for risk signals.
 
-    Strategy: QianXin remote scan first with up to 3 retries;
-    only fall back to local rule-based scanning if all retries fail.
+    Strategy: try QianXin remote scan first, but keep it on a tight budget so
+    cron jobs stay responsive. If remote intelligence is slow or unavailable,
+    fall back to local rule-based scanning immediately.
     """
-    # Try QianXin first — retry up to 3 times on failure
+    # Try QianXin first, but keep remote intelligence best-effort and fast.
     if use_qianxin:
-        max_retries = 3
-        for attempt in range(1, max_retries + 1):
+        for attempt in range(1, QIANXIN_MAX_RETRIES + 1):
             qx_result = qianxin_scan(skill_dir)
             if qx_result is not None:
                 return qx_result
-            if attempt < max_retries:
-                import time as _time
-                _time.sleep(10 * attempt)  # backoff: 10s, 20s
 
-    # Fallback: local rule-based scanning (only after 3 QianXin failures)
+    # Fallback: local rule-based scanning after the remote fast-path misses.
     if risk_rules is None:
         risk_rules, context_profiles = load_risk_rules()
     if context_profiles is None:
