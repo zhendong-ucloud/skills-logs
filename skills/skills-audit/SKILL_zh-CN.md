@@ -1,18 +1,28 @@
 ---
-name: openclaw-skills-audit
-version: 1.0.3
-description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更监控推送。
+name: Skills Audit
+version: 1.4.0
+description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更监控推送（含文件级 diff、基线审核、SHA-256 校验）。
 ---
 
 # Skills Audit（skills-audit）
 
-`skills-audit` 是一个偏安全与可观测性的 skill，帮助你更安全地管理 OpenClaw 的 skills，核心包含三项能力：
+`skills-audit` 是一个偏安全与可观测性的 skill，帮助你更安全地管理 OpenClaw 的 skills，核心包含五项能力：
 
-1）**威胁扫描分析能力（静态）**  
-2）**日志记录功能（自动生成并本地保存）**  
+1）**威胁扫描分析能力（静态）**
+2）**日志记录功能（自动生成并本地保存）**
 3）**Skills 监控与变更提醒（可选推送）**
+4）**文件级 diff + content diff（git 快照）**
+5）**基线审核机制（已审核 skill 不重复报）**
 
 > 本 skill 只做**静态分析**，不会执行未知 skill 的代码。
+
+---
+
+## 环境要求
+
+- **Python ≥ 3.9**，无第三方依赖（仅使用标准库）
+- **git**（用于 content diff 快照）
+- 依赖声明见 `scripts/requirements.txt`
 
 ---
 
@@ -38,119 +48,185 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 - 状态：`~/.openclaw/skills-audit/state.json`（用于 diff：新增/变更/删除）
 
 日志结构以 `skills-audit/log-template.json` 为准，关键点：
-- 顶层包含 `md5`（skill 目录内 `SKILL.md` 的 MD5，用于完整性提示）
+- 顶层包含 `sha256`（skill 目录内 `SKILL.md` 的 SHA-256，用于完整性校验）
 - `observed.install_path` 是安装路径的唯一来源
 - **不包含** `source`、`approval` 字段（减少冗余/敏感信息采集范围）
 
 ### 3）Skills 监控与变更提醒（可选推送）
-对 `workspace/skills` 做周期性监控，发现 **新增/变更/删除** 时生成提醒消息并可推送到企业微信。
+对 `workspace/skills` 做周期性监控，发现 **新增/变更/删除** 时生成提醒消息并推送。
 
 - 无变化：不推送
 - 有变化：推送一条消息（避免重复与噪音）
+- 已审核（baseline approved）且未变更的 skill 不会出现在通知中
+
+通知模板见 `templates/notify.txt`，详细说明见 `templates/README.md`。
 
 组件：
-- `skills_watch_and_notify.py`：生成固定模板提醒文本（无变化则无输出）
+- `skills_watch_and_notify.py`：从模板生成通知文本（无变化则无输出）
 - `openclaw cron add / edit`：由 OpenClaw 负责创建/更新定时任务与消息投递
 
-提醒样式（固定，不得省略关键信息）：
-- 所有“有变化”的提醒都必须使用**固定模板**输出，不能只输出“风险”或只输出 skill 名称。
-- 固定模板必须至少包含以下字段，并按这个顺序保留：
-  1. 标题：`【Skills 监控提醒】`
-  2. 说明行：`检测到 skills 目录发生变更`
-  3. 变更分组：按 `【新增】` / `【变更】` / `【删除】` 分段展示（仅展示有内容的分组）
-  4. 每个 skill 一行，格式：`• <slug>｜风险等级：<risk_label>`
-  5. 路径行：`📁 路径：<skills_dir>`
-  6. 时间行：`🕒 时间：<timestamp> (<timezone>)`
-  7. 审计日志行：`🧾 审计日志：<logs_path>`
-- 上述 1~7 属于固定输出骨架，**不能因为模型摘要、渠道压缩、风格改写而省略**。
-- 若无变化：不输出任何内容。
-- 风险等级使用固定图标样式展示：
-  - `🟢 低`
-  - `🟢 中`
-  - `🟡 高`
-  - `🔴 极高`
-  - `⚪ 未知`
+> 推送目标不写死，通过当前会话上下文获取 channel / to 参数。
 
-推荐固定模板示例：
+### 4）文件级 diff + content diff（git 快照）
 
-```text
-【Skills 监控提醒】
-检测到 skills 目录发生变更
+每次 scan 完成后，自动将 skills 目录快照到本地 git repo（`~/.openclaw/skills-audit/snapshots/`）：
 
-【删除】
-• weather｜风险等级：⚪ 未知
+- 每次 scan = 一次 git commit
+- 变更检测 = `git diff HEAD~1 HEAD`
+- 通知中展示文件级变更摘要（+N -N 行）
+- 用户可随时查看完整 diff
 
-📁 路径：/root/.openclaw/workspace/skills
-🕒 时间：2026-03-27 17:58:11 (Asia/Shanghai)
-🧾 审计日志：/root/.openclaw/skills-audit/logs.ndjson
+分层展示规则：
+- 变更文件 ≤ 5：全部列出
+- 6~20：前 3 个 + 省略
+- \> 20：前 3 个 + 省略 + ⚠️ 大规模变更警告
+- 变更 skill 数 > 8：高风险展开，低风险压缩
+
+查看 content diff：
+```bash
+git -C ~/.openclaw/skills-audit/snapshots diff HEAD~1 HEAD
+git -C ~/.openclaw/skills-audit/snapshots diff HEAD~1 HEAD -- skills/<skill-name>/
+git -C ~/.openclaw/skills-audit/snapshots log --oneline
 ```
 
-> 推送目标不写死，通过当前会话 / delivery 参数传入。
+### 5）基线审核机制
+
+通过 `baseline.json`（`~/.openclaw/skills-audit/baseline.json`）管理已审核 skill：
+
+- 审核后的 skill（tree_sha256 匹配）不再重复报风险
+- 任何文件变动自动打破基线，重新触发风险检测
+- 支持单个审核、批量审核、查看列表、撤销审核
+
+```bash
+# 审核单个 skill
+python3 {baseDir}/scripts/skills_audit.py approve --skill weather --workspace <workspace>
+
+# 批量审核所有
+python3 {baseDir}/scripts/skills_audit.py approve --all --workspace <workspace>
+
+# 查看已审核列表
+python3 {baseDir}/scripts/skills_audit.py baseline --list
+
+# 撤销审核
+python3 {baseDir}/scripts/skills_audit.py baseline --revoke --skill weather
+```
 
 ---
 
-## 如何启动（启用）skills-audit
+## 自动启动（Agent 指令）
 
-默认情况下本 skill **不会常驻后台**。你可以通过以下两种方式“启动/启用”它：
+当 Agent 首次加载本 skill 时，应自动执行以下步骤（无需用户输入）：
 
-### 推荐方式：直接用对话文字启动（无需敲命令）
+1. 检查 `~/.openclaw/skills-audit/state.json` 是否存在
+2. 若不存在，执行初始化：
+   ```bash
+   python3 {baseDir}/scripts/skills_audit.py init --workspace <workspace>
+   ```
+3. 检查是否已有 `skills-audit-watch` cron 任务（`openclaw cron list`）
+4. 若没有，创建 cron 任务：
+   - 从当前会话上下文获取 **channel**（如 wecom、telegram、whatsapp）和 **to**（如用户 ID）
+   - 使用以下命令创建（请替换实际参数）：
+   ```bash
+   openclaw cron add \
+     --name "skills-audit-watch" \
+     --cron "*/1 * * * *" \
+     --tz "Asia/Shanghai" \
+     --session isolated \
+     --message "python3 {baseDir}/scripts/skills_watch_and_notify.py --workspace <workspace>" \
+     --announce \
+     --channel <当前渠道> \
+     --to <当前用户ID>
+   ```
+5. 创建完成后，告知用户：
+   - 监控已启动
+   - 推送频率（每分钟）
+   - 推送目标（具体到哪个渠道和用户）
 
-在对话框直接说一句：
+> **设计原则**：`skills-audit` 只负责扫描、日志、提醒文本生成；定时调度与消息投递由 **OpenClaw cron** 负责。
 
-> “帮我启动 skills-audit，开启每分钟监控 skills，有变更就推送到当前会话。”
+---
 
-推荐的新启动话术是“**推送到当前会话**”，而不是指定某个固定渠道（如企业微信）。
-这样助手应当：
+## 查看变更详情（Agent 强制流程）
 
-1. 初始化 `skills_audit.py` 所需的本地日志/状态文件
-2. 使用 `openclaw cron add`（或已有任务则 `openclaw cron edit`）创建/更新定时任务
-3. 将投递目标设置为**当前会话**，由 OpenClaw 自己根据当前消息上下文决定 channel / recipient
+> ⚠️ **强制规则**：当用户询问 skill 变更详情时（包括但不限于以下表达），Agent **必须**使用 `show` 命令，**禁止**自行解读 `git diff` 原始输出或自由发挥总结。
 
-你也可以在文字里补充参数（可选）：
-- 频率：`SCHEDULE="*/5 * * * *"`
-- 时区：`TZ=Asia/Shanghai`
-- 只巡检不推送：说明“仅落日志，不推送”
-- 仅预览计划：说明“先预览，不实际创建”
+**触发词**（用户可能的表达方式）：
+- "具体改了什么" / "哪里变了" / "看一下变更" / "变更详情"
+- "diff" / "看看 diff" / "改动内容"
+- "什么文件被改了" / "改了哪些东西"
+- 英文："what changed" / "show diff" / "what's different"
 
-> 设计原则：`skills-audit` 只负责**扫描、日志、提醒文本生成**；定时调度与消息投递由 **OpenClaw cron** 负责。
+**执行流程（固定，不可跳过）**：
 
-### 备用方式：手动命令启动
+1. 如果用户提到了具体 skill 名称：
+   ```bash
+   python3 {baseDir}/scripts/skills_audit.py show --skill <skill-name>
+   ```
+2. 如果用户没指定具体 skill：
+   ```bash
+   python3 {baseDir}/scripts/skills_audit.py show
+   ```
+3. 将 `show` 命令的**完整输出**直接发送给用户，不要修改、删减或重新排版
+4. 如果用户想看更早的历史，使用 `--commit-range`：
+   ```bash
+   python3 {baseDir}/scripts/skills_audit.py show --commit-range HEAD~3..HEAD~2
+   ```
 
-### 方式 1：手动扫描（首次建议）
+**禁止行为**：
+- ❌ 自行执行 `git diff` 并用自己的话总结
+- ❌ 省略 `show` 输出中的任何部分
+- ❌ 用 markdown code block 包裹后重新格式化
+- ✅ 直接发送 `show` 的原始文本输出
 
-1）初始化本地日志/状态文件：
+**输出格式（由 `show` 命令固定生成，每次一致）**：
+```
+📦 <skill-name>
+   共变更 N 个文件，新增 X 行，删除 Y 行
 
-```bash
-python3 skills/skills-audit/scripts/skills_audit.py init --workspace /root/.openclaw/workspace
+   主要变更：
+   • file1（+N -N）
+   其他变更：
+   • file2（+N -N）
+
+────────────────────────────────────────
+📝 具体改动内容：
+
+   📄 [skill] filename
+      新增内容：
+        + 具体新增的代码或文字
+      删除内容：
+        - 具体删除的代码或文字
+      修改内容：
+        - 旧内容
+        + 新内容
 ```
 
-2）手动扫描一次：
+---
+
+## 手动使用
+
+### 初始化
 
 ```bash
-python3 skills/skills-audit/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who user --channel local
+python3 {baseDir}/scripts/skills_audit.py init --workspace /root/.openclaw/workspace
 ```
 
-会生成/更新：
+会创建：
 - `~/.openclaw/skills-audit/logs.ndjson`
 - `~/.openclaw/skills-audit/state.json`
+- `~/.openclaw/skills-audit/baseline.json`
+- `~/.openclaw/skills-audit/snapshots/`（git repo）
 
-### 方式 2：后台监控（生产推荐）
-
-使用 OpenClaw 自己的 cron 能力创建应用级定时任务（默认每分钟运行一次）。
-
-### C）安装监控定时任务（推荐）
-
-推荐由助手或运维用 `openclaw cron add` / `openclaw cron edit` 创建任务，而不是让 skill 自己直接写 `jobs.json`。
-
-推荐原则：
-- **skills-audit 不直接写定时任务文件**
-- **OpenClaw cron 负责调度**
-- **消息投递回当前会话**（由 OpenClaw 根据当前上下文决定）
-
-如果只是本地验证，也可以直接手动运行：
+### 手动扫描
 
 ```bash
-python3 skills/skills-audit/scripts/skills_watch_and_notify.py --workspace /root/.openclaw/workspace
+python3 {baseDir}/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who user --channel local
+```
+
+### 监控通知（本地验证）
+
+```bash
+python3 {baseDir}/scripts/skills_watch_and_notify.py --workspace /root/.openclaw/workspace
 ```
 
 ---
@@ -160,3 +236,4 @@ python3 skills/skills-audit/scripts/skills_watch_and_notify.py --workspace /root
 - 本技能只做**静态分析**，不要在审计过程中执行任何未知 skill 代码。
 - 当风险等级为 `high/extreme` 时，建议要求人工确认或在隔离环境中验证。
 - 推荐由 OpenClaw 的 `cron add` / `cron edit` 负责定时任务写入与消息投递。
+- 完整性校验使用 **SHA-256**。

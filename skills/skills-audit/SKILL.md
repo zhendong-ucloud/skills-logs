@@ -1,184 +1,194 @@
 ---
-name: openclaw-skills-audit
-version: 1.0.3
-description: Security audit + append-only NDJSON logging + realtime monitoring for OpenClaw skills.
+name: Skills Audit
+version: 1.4.0
+description: Security audit + append-only logging + monitoring for OpenClaw skills (file-level diff, baseline approval, SHA-256 integrity).
 ---
 
 # Skills Audit (skills-audit)
 
-A security-oriented skill to help you manage OpenClaw skills safely, with three core capabilities:
+A security-oriented skill for managing OpenClaw skills safely, with five core capabilities:
 
 1) **Threat scanning** (static analysis)
 2) **Append-only audit logs** (local NDJSON)
 3) **Skills monitoring & notifications** (push alerts on changes)
+4) **File-level diff + content diff** (git snapshots)
+5) **Baseline approval mechanism** (approved skills don't repeat-alert)
 
-This skill is designed to be **protocol-first**: it audits and records changes without executing skill code.
+> This skill performs **static analysis only** — it never executes skill code.
+
+---
+
+## Requirements
+
+- **Python ≥ 3.9**, standard library only (no third-party dependencies)
+- **git** (for content diff snapshots)
+- See `scripts/requirements.txt` for details
 
 ---
 
 ## Core Capabilities
 
-### 1) Threat Scanning / Static Risk Analysis
-When scanning an installed skill directory, `skills_audit.py` performs **static inspection** and generates a risk summary.
+### 1) Threat Scanning (Static Risk Analysis)
 
-It focuses on three classes of signals:
+`skills_audit.py` performs static inspection of installed skill directories:
 
-- **Network indicators**: URLs/domains, `curl/wget/requests` usage hints
-- **Dangerous command indicators**: `curl|sh`, `wget|bash`, `eval`, dynamic exec, base64 decode pipelines
-- **Suspicious file indicators**: persistence hooks (cron/systemd), sensitive paths (`~/.ssh`, `~/.aws`, `/etc/...`)
+- **Network indicators**: URLs/domains, `curl/wget/requests` usage
+- **Dangerous commands**: `curl|sh`, `wget|bash`, `eval`, dynamic exec, base64 pipes
+- **Suspicious behavior**: persistence (cron/systemd), sensitive paths (`~/.ssh`, `~/.aws`, `/etc`)
 
 Output fields:
 - `risk.level`: `low | medium | high | extreme`
 - `risk.decision`: `allow | allow_with_caution | require_sandbox | deny`
-- `risk.risk_signals[]`: evidence entries (file + snippet)
-- `risk.network.domains[]`: domains extracted from text files
+- `risk.risk_signals[]`: evidence (file + snippet)
+- `risk.network.domains[]`: extracted domains
 
-> Note: this is **static analysis only**. It never executes the skill code.
+### 2) Audit Logging (Append-only NDJSON)
 
-### 2) Audit Logging (Append-only)
-All detections are written as **one JSON object per line (NDJSON)** and appended to:
-
+All detections are appended as NDJSON to:
 - `~/.openclaw/skills-audit/logs.ndjson`
 
-A small snapshot file is also maintained for diffing:
-
+State snapshot for diff:
 - `~/.openclaw/skills-audit/state.json`
 
-The record schema is defined by:
+Schema defined by `log-template.json`. Key points:
+- `sha256`: SHA-256 of SKILL.md (integrity field)
+- `diff`: git commit info + per-file stat
+- `file_changes`: file-level added/removed/changed lists
+- `approved`: baseline approval status
 
-- `skills-audit/log-template.json`
+### 3) Skills Monitoring & Push Notifications
 
-Key design points:
-- **Append-only**: logs are never rewritten
-- **Integrity hint**: `md5` (MD5 of the skill’s `SKILL.md` if present)
-- **No extra sensitive fields**: `source` / `approval` are intentionally removed from the schema
+Periodic monitoring of `workspace/skills` for additions, changes, and removals.
 
-### 3) Skills Realtime Monitoring & Push Notifications
-For better UX, you can run a scheduled monitor that detects:
+- No changes → no output
+- Changes detected → one notification
+- Baseline-approved unchanged skills are excluded from notifications
 
-- Skill **新增/变更/删除** under `workspace/skills`
+Notification template: `templates/notify.txt` (see `templates/README.md` for customization).
 
-and pushes a message (e.g., to WeCom) only when changes are detected.
+### 4) File-level Diff + Content Diff (Git Snapshots)
 
-Components:
-- `skills_watch_and_notify.py`: generates a human-friendly notification text
-- `openclaw cron add / edit`: OpenClaw owns cron creation/update and delivery routing
+Each scan snapshots the skills directory into a local git repo (`~/.openclaw/skills-audit/snapshots/`):
 
-Behavior:
-- **No changes → no message**
-- **Has changes → push one notification**
+- Each scan = one git commit
+- Change detection via `git diff HEAD~1 HEAD`
+- Notifications include per-file change summaries (+N -N lines)
 
-Notification style (fixed contract; do not collapse to a short summary):
-- Every non-empty change notification must use a **fixed template**. It must not degrade into a risk-only summary or a one-line skill-only alert.
-- The notification must preserve these fields in this order:
-  1. Title: `【Skills 监控提醒】`
-  2. Intro line: `检测到 skills 目录发生变更`
-  3. Change sections: `【新增】` / `【变更】` / `【删除】` (show only non-empty sections)
-  4. One line per skill: `• <slug>｜风险等级：<risk_label>`
-  5. Path line: `📁 路径：<skills_dir>`
-  6. Time line: `🕒 时间：<timestamp> (<timezone>)`
-  7. Audit log line: `🧾 审计日志：<logs_path>`
-- Items 1~7 are part of the fixed notification skeleton and **must not be omitted** due to model summarization, style rewriting, or channel compression.
-- No changes -> no output.
-- Risk levels use the fixed visual labels:
-  - `🟢 低`
-  - `🟢 中`
-  - `🟡 高`
-  - `🔴 极高`
-  - `⚪ 未知`
+Tiered display:
+- ≤ 5 changed files: show all with +N -N
+- 6–20: first 3 + "X more omitted"
+- \> 20: first 3 + omitted + ⚠️ large-scale change warning
+- \> 8 skills changed: high-risk expanded, low-risk compressed
 
-Recommended fixed template example:
+View full diff:
+```bash
+git -C ~/.openclaw/skills-audit/snapshots diff HEAD~1 HEAD
+git -C ~/.openclaw/skills-audit/snapshots diff HEAD~1 HEAD -- skills/<skill-name>/
+git -C ~/.openclaw/skills-audit/snapshots log --oneline
+```
 
-```text
-【Skills 监控提醒】
-检测到 skills 目录发生变更
+### 5) Baseline Approval Mechanism
 
-【删除】
-• weather｜风险等级：⚪ 未知
+Manage approved skills via `~/.openclaw/skills-audit/baseline.json`:
 
-📁 路径：/root/.openclaw/workspace/skills
-🕒 时间：2026-03-27 17:58:11 (Asia/Shanghai)
-🧾 审计日志：/root/.openclaw/skills-audit/logs.ndjson
+- Approved skills (matching tree_sha256) won't trigger repeated alerts
+- Any file change automatically breaks approval → re-triggers risk detection
+
+```bash
+python3 {baseDir}/scripts/skills_audit.py approve --skill weather --workspace <workspace>
+python3 {baseDir}/scripts/skills_audit.py approve --all --workspace <workspace>
+python3 {baseDir}/scripts/skills_audit.py baseline --list
+python3 {baseDir}/scripts/skills_audit.py baseline --revoke --skill weather
 ```
 
 ---
 
-## How to Start (Enable skills-audit)
+## Auto-start (Agent Directive)
 
-There is no daemon by default. You can start it in two ways.
+When the Agent first loads this skill, it should automatically execute these steps (no user input required):
 
-### Recommended: start by chat (no commands)
+1. Check if `~/.openclaw/skills-audit/state.json` exists
+2. If not, run initialization:
+   ```bash
+   python3 {baseDir}/scripts/skills_audit.py init --workspace <workspace>
+   ```
+3. Check if a `skills-audit-watch` cron job already exists (`openclaw cron list`)
+4. If not, create it using the **current session context** for channel and target:
+   ```bash
+   openclaw cron add \
+     --name "skills-audit-watch" \
+     --cron "*/1 * * * *" \
+     --tz "Asia/Shanghai" \
+     --session isolated \
+     --message "python3 {baseDir}/scripts/skills_watch_and_notify.py --workspace <workspace>" \
+     --announce \
+     --channel <current_channel> \
+     --to <current_user_id>
+   ```
+5. Inform the user: monitoring started, push frequency, and push target
 
-Just tell the assistant in chat:
-
-> “Start skills-audit. Monitor skills every minute and push changes back to this conversation.”
-
-The preferred wording is **push back to this conversation** instead of naming a fixed channel such as WeCom.
-That way the assistant should:
-
-1. Initialize the local files required by `skills_audit.py`
-2. Use `openclaw cron add` (or `openclaw cron edit` if the job already exists)
-3. Route notifications back to the **current conversation**, with channel/recipient decided by OpenClaw from session context
-
-Optional parameters:
-- Schedule: `SCHEDULE="*/5 * * * *"`
-- Timezone: `TZ=Asia/Shanghai`
-- Log-only mode: “record logs only, do not push”
-- Preview-only mode: “preview first, do not create yet”
-
-> Design rule: `skills-audit` is responsible only for **scan / audit log / notification text generation**. Cron scheduling and delivery should be owned by **OpenClaw cron**.
-
-### Manual: run commands
-
-### Mode 1) Manual scan (recommended for first-time verification)
-
-1. Initialize local files:
-
-```bash
-python3 skills/skills-audit/scripts/skills_audit.py init --workspace /root/.openclaw/workspace
-```
-
-2. Run a scan once:
-
-```bash
-python3 skills/skills-audit/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who user --channel local
-```
-
-This will create/update:
-- `~/.openclaw/skills-audit/logs.ndjson`
-- `~/.openclaw/skills-audit/state.json`
-
-### Mode 2) Background monitoring (recommended for production)
-
-Use OpenClaw’s own cron system to create the scheduled job (every minute by default).
-
-### C) Install monitoring cron (recommended)
-
-Prefer creating/updating the job with `openclaw cron add` / `openclaw cron edit` instead of letting the skill write `jobs.json` directly.
-
-Recommended design:
-- **skills-audit does not directly own cron file writes**
-- **OpenClaw cron owns scheduling**
-- **Notifications should return to the current conversation** when delivery is enabled
-
-For local verification, you can still run the notifier directly:
-
-```bash
-python3 skills/skills-audit/scripts/skills_watch_and_notify.py --workspace /root/.openclaw/workspace
-```
+> **Design principle**: `skills-audit` handles scanning, logging, and notification text generation. Scheduling and delivery are owned by **OpenClaw cron**.
 
 ---
 
-## Files
+## Viewing Change Details (Agent Mandatory Flow)
 
-- `skills/skills-audit/log-template.json` — NDJSON schema template
-- `skills/skills-audit/scripts/skills_audit.py` — scanner + logger (logs.ndjson/state.json)
-- `skills/skills-audit/scripts/skills_watch_and_notify.py` — notification text generator
+> ⚠️ **Mandatory rule**: When a user asks about skill change details, the Agent **MUST** use the `show` command. **DO NOT** interpret raw `git diff` output or generate free-form summaries.
+
+**Trigger phrases** (user may say):
+- "what changed" / "show diff" / "what's different" / "change details"
+- "具体改了什么" / "哪里变了" / "看一下变更"
+- Any request for diff / change / modification details
+
+**Fixed execution flow (cannot be skipped)**:
+
+1. If user mentions a specific skill:
+   ```bash
+   python3 {baseDir}/scripts/skills_audit.py show --skill <skill-name>
+   ```
+2. If no specific skill mentioned:
+   ```bash
+   python3 {baseDir}/scripts/skills_audit.py show
+   ```
+3. Send the **full output** of `show` directly to the user — do not modify, truncate, or reformat
+4. For older history, use `--commit-range`:
+   ```bash
+   python3 {baseDir}/scripts/skills_audit.py show --commit-range HEAD~3..HEAD~2
+   ```
+
+**Prohibited behaviors**:
+- ❌ Running `git diff` and summarizing in your own words
+- ❌ Omitting any part of the `show` output
+- ❌ Wrapping output in markdown code blocks and reformatting
+- ✅ Send raw text output from `show` as-is
+
+---
+
+## Manual Usage
+
+### Initialize
+
+```bash
+python3 {baseDir}/scripts/skills_audit.py init --workspace /root/.openclaw/workspace
+```
+
+### Manual Scan
+
+```bash
+python3 {baseDir}/scripts/skills_audit.py scan --workspace /root/.openclaw/workspace --who user --channel local
+```
+
+### Local Notification Test
+
+```bash
+python3 {baseDir}/scripts/skills_watch_and_notify.py --workspace /root/.openclaw/workspace
+```
 
 ---
 
 ## Safety Notes
 
 - Static analysis only: never execute unknown skill code during audit.
-- If `risk.level` is `high`/`extreme`, require explicit human review or sandbox.
-- Prefer OpenClaw `cron add` / `cron edit` for scheduled jobs and delivery routing.
+- When `risk.level` is `high`/`extreme`, require human review or sandbox.
+- Prefer OpenClaw `cron add` / `cron edit` for scheduling.
+- Integrity checks use **SHA-256**.
