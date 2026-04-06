@@ -46,9 +46,10 @@ Output fields:
 
 QianXin config:
 - Config file: `config/qianxin.json`
+- Defaults to `enabled: false`
 - `token` defaults to empty
-- Users should fill in their own token after download
-- If token is empty or the query fails, the scan automatically falls back to local static analysis
+- Users can enable it after download by filling in their own token and setting `enabled` to `true`
+- If disabled, token is empty, or the query fails, the scan automatically falls back to local static analysis
 
 ### 2) Audit Logging (Append-only NDJSON)
 

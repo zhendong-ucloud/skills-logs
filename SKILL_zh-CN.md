@@ -45,9 +45,10 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 
 奇安信配置说明：
 - 配置文件：`config/qianxin.json`
+- 默认 `enabled: false`（关闭）
 - `token` 默认留空
-- 用户下载后自行填写自己的 token
-- 若 token 为空、查询失败或接口不可用：自动回退到本地静态扫描
+- 用户下载后如需启用，自行填写 token 并将 `enabled` 改为 `true`
+- 若关闭、token 为空、查询失败或接口不可用：自动回退到本地静态扫描
 
 ### 2）日志记录功能（Append-only NDJSON）
 将每一次检测结果以 NDJSON（每行一个 JSON）追加写入本地：
