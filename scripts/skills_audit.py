@@ -546,27 +546,30 @@ def build_file_manifest(skill_dir: Path) -> dict[str, str]:
 # Semantic analysis (LLM-style heuristic)
 # ---------------------------------------------------------------------------
 
-SEMANTIC_DANGEROUS_PATTERNS = [
-    ("eval", "high", ["eval(", "eval "] ),
-    ("exec", "high", ["exec(", "exec "] ),
-    ("subprocess_shell", "high", ["shell=True", "subprocess.Popen(", "subprocess.run("]),
-    ("os_system", "high", ["os.system("]),
-    ("curl_pipe_shell", "extreme", ["curl | sh", "curl|sh", "wget | bash", "wget|bash"]),
-    ("base64_exec", "extreme", ["base64 -d", "| bash", "| sh"]),
-    ("network_fetch", "medium", ["requests.get(", "requests.post(", "urlopen(", "http://", "https://"]),
-    ("file_write", "medium", ["write_text(", "open(", '"w"', "'w'", '"a"', "'a'"]),
-    ("cron_systemd", "high", ["crontab", "systemctl", "/etc/systemd", "cron."]),
-    ("sensitive_path", "high", ["~/.ssh", "~/.aws", "/etc/passwd", "authorized_keys"]),
-]
+SEMANTIC_PATTERNS_PATH = Path(__file__).resolve().parent.parent / "config" / "semantic-patterns.json"
 
-SEMANTIC_CAPABILITY_PATTERNS = [
-    ("network", ["requests.", "urlopen(", "http://", "https://", "socket", "curl ", "wget "]),
-    ("filesystem", ["open(", "write_text(", "mkdir(", "unlink(", "rename(", "shutil."]),
-    ("process", ["subprocess.", "os.system(", "exec(", "eval("]),
-    ("cron", ["crontab", "cron", "schedule", "systemd", "timer"]),
-    ("git", ["git ", "git-", "rev-parse", "diff --git"]),
-    ("config", ["json.load(", "yaml", "toml", ".env", "config/"]),
-]
+
+def load_semantic_patterns() -> tuple[list[tuple[str, str, list[str]]], list[tuple[str, list[str]]], list[str]]:
+    data = load_json(SEMANTIC_PATTERNS_PATH) or {}
+    dangerous = []
+    for item in data.get("dangerous_patterns", []):
+        if not isinstance(item, dict):
+            continue
+        dangerous.append((
+            str(item.get("name", "")),
+            str(item.get("severity", "medium")),
+            [str(x) for x in item.get("needles", [])],
+        ))
+    capabilities = []
+    for item in data.get("capability_patterns", []):
+        if not isinstance(item, dict):
+            continue
+        capabilities.append((
+            str(item.get("tag", "")),
+            [str(x) for x in item.get("needles", [])],
+        ))
+    shell_markers = [str(x) for x in data.get("shell_markers", [])]
+    return dangerous, capabilities, shell_markers
 
 HIGH_CONFIDENCE_CODE_EXTS = {".py", ".sh", ".bash", ".zsh", ".js", ".ts", ".mjs", ".cjs"}
 LOW_SIGNAL_FILES = {
@@ -574,6 +577,7 @@ LOW_SIGNAL_FILES = {
     "SKILL_zh-CN.md",
     "log-template.json",
     "config/risk-rules.json",
+    "config/semantic-patterns.json",
 }
 
 
@@ -586,7 +590,7 @@ def _severity_rank(level: str) -> int:
     return {"low": 1, "medium": 2, "high": 3, "extreme": 4}.get(level, 1)
 
 
-def _semantic_real_execution_signals(rel: str, text: str) -> list[dict]:
+def _semantic_real_execution_signals(rel: str, text: str, shell_markers: list[str]) -> list[dict]:
     signals = []
 
     # Python-focused execution paths: only count real callable usage, not pattern tables.
@@ -609,7 +613,6 @@ def _semantic_real_execution_signals(rel: str, text: str) -> list[dict]:
                 break
 
     # Shell-pipe execution should only count when it appears as command content, not as a bare rule sample.
-    shell_markers = ["curl | sh", "curl|sh", "wget | bash", "wget|bash", "base64 -d"]
     for marker in shell_markers:
         quoted = f'"{marker}"' in text or f"'{marker}'" in text
         if marker in text and not quoted:
@@ -624,6 +627,7 @@ def _semantic_real_execution_signals(rel: str, text: str) -> list[dict]:
 
 
 def semantic_analyze_skill(skill_dir: Path) -> dict:
+    dangerous_patterns, capability_patterns, shell_markers = load_semantic_patterns()
     dangerous_signals = []
     capability_tags: set[str] = set()
 
@@ -641,9 +645,9 @@ def semantic_analyze_skill(skill_dir: Path) -> dict:
 
         if code_weight:
             if p.name == "skills_audit.py":
-                dangerous_signals.extend(_semantic_real_execution_signals(rel, text))
+                dangerous_signals.extend(_semantic_real_execution_signals(rel, text, shell_markers))
             else:
-                for name, severity, needles in SEMANTIC_DANGEROUS_PATTERNS:
+                for name, severity, needles in dangerous_patterns:
                     for needle in needles:
                         if needle in text:
                             dangerous_signals.append({
@@ -654,7 +658,7 @@ def semantic_analyze_skill(skill_dir: Path) -> dict:
                             })
                             break
 
-        for tag, needles in SEMANTIC_CAPABILITY_PATTERNS:
+        for tag, needles in capability_patterns:
             if any(needle in text for needle in needles):
                 capability_tags.add(tag)
 
