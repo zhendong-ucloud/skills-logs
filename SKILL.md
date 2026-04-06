@@ -46,7 +46,7 @@ Output fields:
 - `risk.source`: `local` or `qianxin-md5`
 
 QianXin config:
-- Config file: `config/qianxin.json`
+- Config file: `config/intelligent.json`
 - Defaults to `enabled: false`
 - `token` defaults to empty
 - Users can enable it after download by filling in their own token and setting `enabled` to `true`

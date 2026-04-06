@@ -207,7 +207,7 @@ QIANXIN_DEFAULT_BASE_URL = "https://safeskill.qianxin.com"
 QIANXIN_QUERY_TIMEOUT = 10      # seconds for intel query request
 QIANXIN_MAX_RETRIES = 2         # remote intel query attempts
 QIANXIN_RETRY_DELAY = 3         # seconds between remote attempts
-QIANXIN_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "qianxin.json"
+QIANXIN_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "intelligent.json"
 
 # Stable archive hashing excludes noisy/runtime files so the same skill tree yields the same MD5.
 _QX_HASH_EXCLUDE_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
@@ -314,7 +314,7 @@ def _map_qianxin_decision(action: str) -> str:
 def qianxin_scan(skill_dir: Path, workspace_skills_dir: Path | None = None) -> dict | None:
     """Query QianXin SafeSkill by the MD5 of the whole skills bundle.
 
-    Token is read from config/qianxin.json and defaults to empty. If the token is
+    Token is read from config/intelligent.json and defaults to empty. If the token is
     unset, this function returns None so callers fall back to local scanning.
     """
     cfg = load_qianxin_config()

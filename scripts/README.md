@@ -25,7 +25,7 @@
 
 - 不再上传整个 skill 压缩包到奇安信平台
 - 改为：对 **整个 `workspace/skills` 目录** 生成稳定 MD5，使用 token 查询奇安信 SafeSkill 情报
-- 配置文件：`config/qianxin.json`
+- 配置文件：`config/intelligent.json`
 - 默认 `enabled` 为 `false`
 - 默认 `token` 为空；用户下载后如需启用再自行填写
 - 当功能关闭、`token` 为空或查询失败时：自动跳过远程情报，仅执行本地静态扫描

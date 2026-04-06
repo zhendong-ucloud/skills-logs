@@ -45,7 +45,7 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 - `risk.source`：`local` 或 `qianxin-md5`
 
 奇安信配置说明：
-- 配置文件：`config/qianxin.json`
+- 配置文件：`config/intelligent.json`
 - 默认 `enabled: false`（关闭）
 - `token` 默认留空
 - 用户下载后如需启用，自行填写 token 并将 `enabled` 改为 `true`
