@@ -166,7 +166,7 @@ When the Agent first loads this skill, it may perform **local initialization**, 
 
 ## Viewing Change Details (Agent Mandatory Flow)
 
-> ⚠️ **Mandatory rule**: When a user asks about skill change details, the Agent **MUST** use the `show` command. **DO NOT** interpret raw `git diff` output or generate free-form summaries.
+> ⚠️ **Mandatory rule**: When a user asks about skill change details, the Agent **MUST** use the `show` command to obtain structured change data. By default, it should provide a **safe summary first**, rather than sending the full raw diff externally.
 
 **Trigger phrases** (user may say):
 - "what changed" / "show diff" / "what's different" / "change details"
@@ -183,17 +183,18 @@ When the Agent first loads this skill, it may perform **local initialization**, 
    ```bash
    python3 {baseDir}/scripts/skills_audit.py show
    ```
-3. Send the **full output** of `show` directly to the user — do not modify, truncate, or reformat
-4. For older history, use `--commit-range`:
+3. By default, send only a **safe summary** derived from `show` output (files changed, line counts, major change points), to avoid externally exposing sensitive diff content
+4. Only when the user **explicitly asks for raw/full content** should the full `show` output be sent, and the user should be warned that sensitive information may appear in diffs
+5. For older history, use `--commit-range`:
    ```bash
    python3 {baseDir}/scripts/skills_audit.py show --commit-range HEAD~3..HEAD~2
    ```
 
 **Prohibited behaviors**:
-- ❌ Running `git diff` and summarizing in your own words
-- ❌ Omitting any part of the `show` output
-- ❌ Wrapping output in markdown code blocks and reformatting
-- ✅ Send raw text output from `show` as-is
+- ❌ Running `git diff` and bypassing the structured `show` output path
+- ❌ Defaulting to send raw full diff content to external channels without warning
+- ❌ Automatically pushing large raw change content to external channels
+- ✅ Prefer a safe summary based on `show`; provide full raw content only on explicit request
 
 ---
 

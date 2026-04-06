@@ -178,7 +178,7 @@ python3 {baseDir}/scripts/skills_audit.py baseline --revoke --skill weather
 
 ## 查看变更详情（Agent 强制流程）
 
-> ⚠️ **强制规则**：当用户询问 skill 变更详情时（包括但不限于以下表达），Agent **必须**使用 `show` 命令，**禁止**自行解读 `git diff` 原始输出或自由发挥总结。
+> ⚠️ **强制规则**：当用户询问 skill 变更详情时（包括但不限于以下表达），Agent **必须**使用 `show` 命令获取结构化变更信息；默认应先给出**安全摘要**，而不是直接外发完整原始 diff。
 
 **触发词**（用户可能的表达方式）：
 - "具体改了什么" / "哪里变了" / "看一下变更" / "变更详情"
@@ -196,17 +196,18 @@ python3 {baseDir}/scripts/skills_audit.py baseline --revoke --skill weather
    ```bash
    python3 {baseDir}/scripts/skills_audit.py show
    ```
-3. 将 `show` 命令的**完整输出**直接发送给用户，不要修改、删减或重新排版
-4. 如果用户想看更早的历史，使用 `--commit-range`：
+3. 默认仅发送 `show` 输出的**安全摘要**（文件、行数、主要改动点），避免直接外发可能包含敏感内容的完整 diff
+4. 只有在用户**明确要求查看原始完整内容**时，才发送完整 `show` 输出；发送前应提醒其中可能包含敏感信息
+5. 如果用户想看更早的历史，使用 `--commit-range`：
    ```bash
    python3 {baseDir}/scripts/skills_audit.py show --commit-range HEAD~3..HEAD~2
    ```
 
 **禁止行为**：
-- ❌ 自行执行 `git diff` 并用自己的话总结
-- ❌ 省略 `show` 输出中的任何部分
-- ❌ 用 markdown code block 包裹后重新格式化
-- ✅ 直接发送 `show` 的原始文本输出
+- ❌ 自行执行 `git diff` 并绕过 `show` 的结构化输出
+- ❌ 在未提醒风险的情况下，把可能包含敏感信息的完整原始 diff 默认外发到频道
+- ❌ 将大段原始变更内容自动推送到外部频道
+- ✅ 优先基于 `show` 结果发送安全摘要；用户明确要求时再提供完整原始内容
 
 **输出格式（由 `show` 命令固定生成，每次一致）**：
 ```
