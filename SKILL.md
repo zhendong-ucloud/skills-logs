@@ -132,9 +132,9 @@ python3 {baseDir}/scripts/skills_audit.py baseline --revoke --skill weather
 
 ---
 
-## Auto-start (Agent Directive)
+## Initialization and Manual Monitoring Setup (Agent Directive)
 
-When the Agent first loads this skill, it should automatically execute these steps (no user input required):
+When the Agent first loads this skill, it may perform **local initialization**, but it must **not automatically create cron jobs**. Instead, it should guide the user to create monitoring explicitly:
 
 1. Check if `~/.openclaw/skills-audit/state.json` exists
 2. If not, run initialization:
@@ -142,7 +142,10 @@ When the Agent first loads this skill, it should automatically execute these ste
    python3 {baseDir}/scripts/skills_audit.py init --workspace <workspace>
    ```
 3. Check if a `skills-audit-watch` cron job already exists (`openclaw cron list`)
-4. If not, create it using the **current session context** for channel and target:
+4. If not:
+   - **Do not auto-create cron**
+   - Tell the user they can create it manually
+   - Provide a suggested command example (to be executed by the user, or only after explicit user approval):
    ```bash
    openclaw cron add \
      --name "skills-audit-watch" \
@@ -154,9 +157,10 @@ When the Agent first loads this skill, it should automatically execute these ste
      --channel <current_channel> \
      --to <current_user_id>
    ```
-5. Inform the user: monitoring started, push frequency, and push target
+5. Remind the user to verify the push target before enabling it, especially if raw diffs or large change details may be sent externally
+6. **Do not default to pushing large raw diffs to external channels**; prefer a concise summary first, with details on demand
 
-> **Design principle**: `skills-audit` handles scanning, logging, and notification text generation. Scheduling and delivery are owned by **OpenClaw cron**.
+> **Design principle**: `skills-audit` handles scanning, logging, and notification text generation. Scheduling and delivery should be user-directed rather than auto-created by default.
 
 ---
 

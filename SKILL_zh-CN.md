@@ -142,9 +142,9 @@ python3 {baseDir}/scripts/skills_audit.py baseline --revoke --skill weather
 
 ---
 
-## 自动启动（Agent 指令）
+## 初始化与手动创建监控（Agent 指令）
 
-当 Agent 首次加载本 skill 时，应自动执行以下步骤（无需用户输入）：
+当 Agent 首次加载本 skill 时，可以自动做**本地初始化**，但**不要自动创建 cron**，必须改为引导用户手动创建：
 
 1. 检查 `~/.openclaw/skills-audit/state.json` 是否存在
 2. 若不存在，执行初始化：
@@ -152,9 +152,10 @@ python3 {baseDir}/scripts/skills_audit.py baseline --revoke --skill weather
    python3 {baseDir}/scripts/skills_audit.py init --workspace <workspace>
    ```
 3. 检查是否已有 `skills-audit-watch` cron 任务（`openclaw cron list`）
-4. 若没有，创建 cron 任务：
-   - 从当前会话上下文获取 **channel**（如 wecom、telegram、whatsapp）和 **to**（如用户 ID）
-   - 使用以下命令创建（请替换实际参数）：
+4. 若没有：
+   - **不要自动创建 cron**
+   - 告知用户可手动创建监控任务
+   - 给出建议命令示例（请用户确认后自行执行或明确授权 Agent 执行）：
    ```bash
    openclaw cron add \
      --name "skills-audit-watch" \
@@ -166,12 +167,12 @@ python3 {baseDir}/scripts/skills_audit.py baseline --revoke --skill weather
      --channel <当前渠道> \
      --to <当前用户ID>
    ```
-5. 创建完成后，告知用户：
-   - 监控已启动
-   - 推送频率（每分钟）
-   - 推送目标（具体到哪个渠道和用户）
+5. 提醒用户：
+   - 创建 cron 前应确认推送目标是否合适
+   - 原始变更内容可能较长，必要时应先做摘要或收敛推送范围
+   - **默认不要把大型原始 diff 直接推送到外部频道**，优先发送摘要，再按需查看详情
 
-> **设计原则**：`skills-audit` 只负责扫描、日志、提醒文本生成；定时调度与消息投递由 **OpenClaw cron** 负责。
+> **设计原则**：`skills-audit` 只负责扫描、日志、提醒文本生成；定时调度与消息投递应由用户明确决定，不再默认自动创建。
 
 ---
 
