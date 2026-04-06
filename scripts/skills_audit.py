@@ -436,9 +436,9 @@ def scan_risk(
     for p in list_files(skill_dir):
         if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".zip", ".tar", ".gz", ".bin"}:
             continue
-        # Skip risk rule config files — they contain threat patterns by definition, not by intent
-        rel = str(p.relative_to(skill_dir))
-        if rel == "config/risk-rules.json" or rel.endswith("/risk-rules.json"):
+        # Skip low-signal files that contain threat patterns by definition, not by intent
+        rel = str(p.relative_to(skill_dir)).replace(os.sep, "/")
+        if rel == "config/risk-rules.json" or rel.endswith("/risk-rules.json") or is_low_signal_file(skill_dir, p):
             continue
         if p.stat().st_size > 1_500_000:
             continue
@@ -568,6 +568,19 @@ SEMANTIC_CAPABILITY_PATTERNS = [
     ("config", ["json.load(", "yaml", "toml", ".env", "config/"]),
 ]
 
+HIGH_CONFIDENCE_CODE_EXTS = {".py", ".sh", ".bash", ".zsh", ".js", ".ts", ".mjs", ".cjs"}
+LOW_SIGNAL_FILES = {
+    "SKILL.md",
+    "SKILL_zh-CN.md",
+    "log-template.json",
+    "config/risk-rules.json",
+}
+
+
+def is_low_signal_file(skill_dir: Path, p: Path) -> bool:
+    rel = str(p.relative_to(skill_dir)).replace(os.sep, "/")
+    return rel in LOW_SIGNAL_FILES
+
 
 def _severity_rank(level: str) -> int:
     return {"low": 1, "medium": 2, "high": 3, "extreme": 4}.get(level, 1)
@@ -585,18 +598,21 @@ def semantic_analyze_skill(skill_dir: Path) -> dict:
         text = safe_read_text(p)
         if not text:
             continue
-        rel = str(p.relative_to(skill_dir))
+        rel = str(p.relative_to(skill_dir)).replace(os.sep, "/")
+        low_signal = is_low_signal_file(skill_dir, p)
+        code_weight = p.suffix.lower() in HIGH_CONFIDENCE_CODE_EXTS and not low_signal
 
-        for name, severity, needles in SEMANTIC_DANGEROUS_PATTERNS:
-            for needle in needles:
-                if needle in text:
-                    dangerous_signals.append({
-                        "name": name,
-                        "severity": severity,
-                        "file": rel,
-                        "snippet": needle,
-                    })
-                    break
+        if code_weight:
+            for name, severity, needles in SEMANTIC_DANGEROUS_PATTERNS:
+                for needle in needles:
+                    if needle in text:
+                        dangerous_signals.append({
+                            "name": name,
+                            "severity": severity,
+                            "file": rel,
+                            "snippet": needle,
+                        })
+                        break
 
         for tag, needles in SEMANTIC_CAPABILITY_PATTERNS:
             if any(needle in text for needle in needles):
