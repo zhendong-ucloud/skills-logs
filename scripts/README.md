@@ -1,4 +1,4 @@
-# skills-audit 脚本说明（v1.4.0）
+# skills-audit 脚本说明（v1.5.0）
 
 目标：在不执行任何 skill 代码的前提下，对 `workspace/skills` 做**静态审计**，并把结果写入本地 **append-only NDJSON**。
 
@@ -20,6 +20,25 @@
 
 日志字段以 `skills-audit/log-template.json` 为准。
 通知模板见 `templates/notify.txt`。
+
+## 奇安信情报查询
+
+- 不再上传整个 skill 压缩包到奇安信平台
+- 改为：对 **整个 `workspace/skills` 目录** 生成稳定 MD5，使用 token 查询奇安信 SafeSkill 情报
+- 配置文件：`config/qianxin.json`
+- 默认 `token` 为空；用户下载后自行填写
+- 当 `token` 为空或查询失败时：自动跳过远程情报，仅执行本地静态扫描
+
+示例配置：
+
+```json
+{
+  "token": "",
+  "base_url": "https://safeskill.qianxin.com",
+  "enabled": true,
+  "mode": "md5-query"
+}
+```
 
 ## 主要脚本
 

@@ -1,0 +1,7 @@
+{
+  "token": "",
+  "base_url": "https://safeskill.qianxin.com",
+  "enabled": true,
+  "mode": "md5-query",
+  "note": "下载后请填写你自己的奇安信 SafeSkill token。默认留空；为空时会跳过远程情报查询，仅执行本地静态扫描。"
+}

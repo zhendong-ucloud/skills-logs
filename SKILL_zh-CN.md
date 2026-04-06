@@ -1,6 +1,6 @@
 ---
-name: openclaw-skills-audit
-version: 1.4.0
+name: Skills Audit
+version: 1.5.0
 description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更监控推送（含文件级 diff、基线审核、SHA-256 校验）。
 ---
 
@@ -29,17 +29,25 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 ## 核心能力
 
 ### 1）威胁扫描分析能力（网络/危险命令/可疑文件）
-通过 `skills_audit.py` 对安装后的 skill 目录做静态扫描，提取风险信号：
+通过 `skills_audit.py` 对安装后的 skill 目录做静态扫描，提取风险信号；如已配置奇安信 token，则会额外基于**整个 `workspace/skills` 稳定压缩包 MD5** 查询奇安信 SafeSkill 情报（不再上传压缩包内容）：
 
 - **网络扫描/指标**：从文本中提取 URL/域名，并识别 `curl/wget/requests` 等外联线索
 - **危险命令扫描**：`curl|sh`、`wget|bash`、`eval`、动态执行、base64 解码管道等
 - **可疑文件/行为扫描**：持久化（cron/systemd 等）、敏感路径访问（`~/.ssh`、`~/.aws`、`/etc` 等）
+- **奇安信情报查询（可选）**：对整个 `workspace/skills` 计算稳定 MD5，通过用户自填 token 查询奇安信 SafeSkill 情报
 
 风险输出：
 - `risk.level`：`low | medium | high | extreme`
 - `risk.decision`：`allow | allow_with_caution | require_sandbox | deny`
 - `risk.risk_signals[]`：证据（文件 + snippet）
 - `risk.network.domains[]`：提取到的域名列表
+- `risk.source`：`local` 或 `qianxin-md5`
+
+奇安信配置说明：
+- 配置文件：`config/qianxin.json`
+- `token` 默认留空
+- 用户下载后自行填写自己的 token
+- 若 token 为空、查询失败或接口不可用：自动回退到本地静态扫描
 
 ### 2）日志记录功能（Append-only NDJSON）
 将每一次检测结果以 NDJSON（每行一个 JSON）追加写入本地：

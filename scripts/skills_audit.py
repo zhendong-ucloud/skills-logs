@@ -31,7 +31,6 @@ import shutil
 import sys
 import tempfile
 import time
-import zipfile
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -204,91 +203,90 @@ def apply_context_scoring(
 # QianXin SafeSkill remote scanning
 # ---------------------------------------------------------------------------
 
-QIANXIN_BASE_URL = "https://safeskill.qianxin.com"
-QIANXIN_UPLOAD_TIMEOUT = 5      # seconds for upload request
-QIANXIN_POLL_TIMEOUT = 10       # max seconds to wait for scan completion
-QIANXIN_POLL_INTERVAL = 2       # seconds between poll requests
-QIANXIN_MAX_RETRIES = 2         # per-skill remote scan attempts
-QIANXIN_RETRY_DELAY = 3         # seconds between remote scan attempts
+QIANXIN_DEFAULT_BASE_URL = "https://safeskill.qianxin.com"
+QIANXIN_QUERY_TIMEOUT = 10      # seconds for intel query request
+QIANXIN_MAX_RETRIES = 2         # remote intel query attempts
+QIANXIN_RETRY_DELAY = 3         # seconds between remote attempts
+QIANXIN_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "qianxin.json"
 
-# File extensions and directories to exclude from upload zip
-_ZIP_EXCLUDE_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
-_ZIP_EXCLUDE_EXTS = {".pyc", ".pyo", ".so", ".dylib", ".dll"}
-# Files that contain threat patterns by definition (rule configs), not by intent
-_ZIP_EXCLUDE_FILES = {"risk-rules.json"}
+# Stable archive hashing excludes noisy/runtime files so the same skill tree yields the same MD5.
+_QX_HASH_EXCLUDE_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
+_QX_HASH_EXCLUDE_EXTS = {".pyc", ".pyo", ".so", ".dylib", ".dll"}
+_QX_HASH_EXCLUDE_FILES = {"risk-rules.json"}
 
 
-def _zip_skill_dir(skill_dir: Path) -> bytes:
-    """Create an in-memory zip of a skill directory for upload."""
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for root, dirs, files in os.walk(skill_dir):
-            # Prune excluded directories
-            dirs[:] = [d for d in dirs if d not in _ZIP_EXCLUDE_DIRS]
-            for fname in files:
-                if fname in _ZIP_EXCLUDE_FILES:
-                    continue
-                fpath = Path(root) / fname
-                if fpath.suffix.lower() in _ZIP_EXCLUDE_EXTS:
-                    continue
-                if fpath.stat().st_size > 5_000_000:  # skip files > 5MB
-                    continue
-                arcname = str(fpath.relative_to(skill_dir))
-                zf.write(fpath, arcname)
-    return buf.getvalue()
+def load_qianxin_config() -> dict:
+    cfg = {
+        "token": "",
+        "base_url": QIANXIN_DEFAULT_BASE_URL,
+        "enabled": True,
+        "mode": "md5-query",
+    }
+    try:
+        if QIANXIN_CONFIG_PATH.exists():
+            raw = json.loads(QIANXIN_CONFIG_PATH.read_text("utf-8"))
+            if isinstance(raw, dict):
+                cfg.update(raw)
+    except Exception:
+        pass
+    return cfg
 
 
-def _qianxin_upload(zip_bytes: bytes) -> str | None:
-    """Upload zip to QianXin SafeSkill, return task_id or None on failure."""
-    boundary = f"----SkillsAudit{uuid.uuid4().hex[:16]}"
-    body = (
-        f"--{boundary}\r\n"
-        f'Content-Disposition: form-data; name="file"; filename="skill.zip"\r\n'
-        f"Content-Type: application/zip\r\n\r\n"
-    ).encode() + zip_bytes + f"\r\n--{boundary}--\r\n".encode()
+def _iter_qianxin_hash_files(root_dir: Path):
+    for root, dirs, files in os.walk(root_dir):
+        dirs[:] = sorted(d for d in dirs if d not in _QX_HASH_EXCLUDE_DIRS)
+        for fname in sorted(files):
+            if fname in _QX_HASH_EXCLUDE_FILES:
+                continue
+            fpath = Path(root) / fname
+            if fpath.suffix.lower() in _QX_HASH_EXCLUDE_EXTS:
+                continue
+            if fpath.stat().st_size > 5_000_000:
+                continue
+            yield fpath
 
+
+def compute_qianxin_bundle_md5(root_dir: Path) -> str:
+    """Compute a stable MD5 for the whole skills bundle.
+
+    We intentionally hash normalized path metadata + file bytes rather than relying
+    on zip container metadata, so repeated runs are deterministic.
+    """
+    h = hashlib.md5()
+    for fpath in _iter_qianxin_hash_files(root_dir):
+        rel = str(fpath.relative_to(root_dir)).replace(os.sep, "/")
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        with open(fpath, "rb") as fh:
+            while True:
+                chunk = fh.read(1024 * 1024)
+                if not chunk:
+                    break
+                h.update(chunk)
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _qianxin_query_by_md5(bundle_md5: str, token: str, base_url: str) -> dict | None:
+    """Query QianXin SafeSkill intel by MD5. Returns parsed JSON or None on error."""
+    url = f"{base_url.rstrip('/')}/api/intel/md5/{bundle_md5}"
     req = Request(
-        f"{QIANXIN_BASE_URL}/api/tasks/upload",
-        data=body,
+        url,
         headers={
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
-            "Referer": f"{QIANXIN_BASE_URL}/",
             "Accept": "application/json",
+            "Authorization": f"Bearer {token}",
+            "Referer": f"{base_url.rstrip('/')}/",
         },
-        method="POST",
+        method="GET",
     )
     try:
-        with urlopen(req, timeout=QIANXIN_UPLOAD_TIMEOUT) as resp:
-            data = json.loads(resp.read())
-            return data.get("task_id")
+        with urlopen(req, timeout=QIANXIN_QUERY_TIMEOUT) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            return json.loads(body)
     except URLError:
         return None
     except Exception:
         return None
-
-
-def _qianxin_poll(task_id: str) -> dict | None:
-    """Poll QianXin for scan result. Returns task dict on completion, None on timeout/error."""
-    deadline = time.monotonic() + QIANXIN_POLL_TIMEOUT
-    url = f"{QIANXIN_BASE_URL}/api/tasks/{task_id}"
-    req_headers = {
-        "Referer": f"{QIANXIN_BASE_URL}/",
-        "Accept": "application/json",
-    }
-    while time.monotonic() < deadline:
-        try:
-            req = Request(url, headers=req_headers)
-            with urlopen(req, timeout=15) as resp:
-                data = json.loads(resp.read())
-                status = data.get("status", "")
-                if status == "completed":
-                    return data
-                if status in ("failed", "error"):
-                    return None
-        except Exception:
-            return None
-        time.sleep(QIANXIN_POLL_INTERVAL)
-    return None  # timeout
 
 
 def _map_qianxin_severity(qx_level: str) -> str:
@@ -313,48 +311,55 @@ def _map_qianxin_decision(action: str) -> str:
     return mapping.get(action.upper(), "allow_with_caution")
 
 
-def qianxin_scan(skill_dir: Path) -> dict | None:
-    """Run a QianXin SafeSkill remote scan. Returns risk dict compatible with
-    local scan_risk() output, or None if the remote scan fails at any stage.
+def qianxin_scan(skill_dir: Path, workspace_skills_dir: Path | None = None) -> dict | None:
+    """Query QianXin SafeSkill by the MD5 of the whole skills bundle.
 
-    This path is best-effort only: callers should fall back to local scanning
-    quickly rather than block the whole cron run on remote intelligence.
+    Token is read from config/qianxin.json and defaults to empty. If the token is
+    unset, this function returns None so callers fall back to local scanning.
     """
+    cfg = load_qianxin_config()
+    if not cfg.get("enabled", True):
+        return None
+
+    token = str(cfg.get("token", "") or "").strip()
+    if not token:
+        return None
+
+    root_dir = (workspace_skills_dir or skill_dir.parent).resolve()
     try:
-        zip_bytes = _zip_skill_dir(skill_dir)
+        bundle_md5 = compute_qianxin_bundle_md5(root_dir)
     except Exception:
         return None
 
-    task_id = _qianxin_upload(zip_bytes)
-    if not task_id:
-        return None
-
-    result = _qianxin_poll(task_id)
+    base_url = str(cfg.get("base_url", QIANXIN_DEFAULT_BASE_URL) or QIANXIN_DEFAULT_BASE_URL)
+    result = _qianxin_query_by_md5(bundle_md5, token, base_url)
     if not result:
         return None
 
-    summary = result.get("report_summary")
-    if not summary:
+    summary = result.get("report_summary") or result.get("summary") or result
+    if not isinstance(summary, dict):
         return None
 
-    # Map to our risk format
     qx_level = summary.get("level", "LOW")
-    level = _map_qianxin_severity(qx_level)
-    decision = _map_qianxin_decision(summary.get("recommended_action", "ALLOW"))
+    level = _map_qianxin_severity(str(qx_level))
+    decision = _map_qianxin_decision(str(summary.get("recommended_action", "ALLOW")))
 
-    # Build risk_signals from QianXin findings
     findings = []
-    by_severity = summary.get("by_severity", {})
-    by_category = summary.get("by_category", {})
+    by_severity = summary.get("by_severity", {}) if isinstance(summary.get("by_severity", {}), dict) else {}
+    by_category = summary.get("by_category", {}) if isinstance(summary.get("by_category", {}), dict) else {}
     for category, count in by_category.items():
-        if count > 0:
+        try:
+            count_num = int(count)
+        except Exception:
+            count_num = 0
+        if count_num > 0:
             findings.append({
-                "rule_id": f"QIANXIN_{category.upper()}",
+                "rule_id": f"QIANXIN_{str(category).upper()}",
                 "severity": level,
                 "evidence": {
-                    "file": "(remote scan)",
+                    "file": "(remote md5 intel)",
                     "line": None,
-                    "snippet": f"{category}: {count} finding(s)",
+                    "snippet": f"bundle_md5={bundle_md5} {category}: {count_num} finding(s)",
                 },
             })
 
@@ -362,17 +367,18 @@ def qianxin_scan(skill_dir: Path) -> dict | None:
         "level": level,
         "decision": decision,
         "risk_signals": findings,
-        "source": "qianxin",
+        "source": "qianxin-md5",
         "qianxin": {
-            "task_id": task_id,
-            "verdict": summary.get("verdict", "UNKNOWN"),
+            "mode": "md5-query",
+            "bundle_md5": bundle_md5,
+            "verdict": summary.get("verdict", result.get("verdict", "UNKNOWN")),
             "level": qx_level,
-            "recommended_action": summary.get("recommended_action", ""),
-            "total_findings": summary.get("total_findings", 0),
+            "recommended_action": summary.get("recommended_action", result.get("recommended_action", "")),
+            "total_findings": summary.get("total_findings", result.get("total_findings", 0)),
             "by_severity": by_severity,
             "by_category": by_category,
-            "confidence": summary.get("confidence", 0),
-            "summary": summary.get("summary", ""),
+            "confidence": summary.get("confidence", result.get("confidence", 0)),
+            "summary": summary.get("summary", result.get("summary", "")),
         },
         "dependencies": {"added": [], "removed": [], "changed": []},
         "network": {"domains": [], "ips": [], "evidence_files": []},
@@ -385,17 +391,18 @@ def scan_risk(
     context_profiles: dict | None = None,
     skill_description: str = "",
     use_qianxin: bool = True,
+    workspace_skills_dir: Path | None = None,
 ) -> dict:
     """Scan a skill directory for risk signals.
 
-    Strategy: try QianXin remote scan first, but keep it on a tight budget so
-    cron jobs stay responsive. If remote intelligence is slow or unavailable,
-    fall back to local rule-based scanning immediately.
+    Strategy: try QianXin MD5 intel first, but keep it on a tight budget so
+    cron jobs stay responsive. If token is unset, or remote intelligence is
+    unavailable, fall back to local rule-based scanning immediately.
     """
-    # Try QianXin first, but keep remote intelligence best-effort and fast.
+    # Try QianXin MD5 intel first, but keep remote intelligence best-effort and fast.
     if use_qianxin:
         for attempt in range(1, QIANXIN_MAX_RETRIES + 1):
-            qx_result = qianxin_scan(skill_dir)
+            qx_result = qianxin_scan(skill_dir, workspace_skills_dir=workspace_skills_dir)
             if qx_result is not None:
                 return qx_result
             if attempt < QIANXIN_MAX_RETRIES:
@@ -877,7 +884,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
     for k in added:
         entry = now[k]
         approved = is_approved(baseline, k, entry["tree_sha256"])
-        risk = scan_risk(Path(entry["install_path"]), risk_rules, context_profiles)
+        risk = scan_risk(Path(entry["install_path"]), risk_rules, context_profiles, workspace_skills_dir=skills_dir)
         rec = build_record(
             template,
             action="scan-detected",
@@ -900,7 +907,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         entry = now[k]
         # Change breaks baseline
         approved = False
-        risk = scan_risk(Path(entry["install_path"]), risk_rules, context_profiles)
+        risk = scan_risk(Path(entry["install_path"]), risk_rules, context_profiles, workspace_skills_dir=skills_dir)
         rec = build_record(
             template,
             action="scan-detected",
@@ -1185,7 +1192,7 @@ def cmd_approve(args: argparse.Namespace) -> int:
             continue
 
         rules, profiles = load_risk_rules(Path(args.workspace).resolve())
-        risk = scan_risk(Path(skill_state["install_path"]), rules, profiles) if skill_state.get("install_path") else {}
+        risk = scan_risk(Path(skill_state["install_path"]), rules, profiles, workspace_skills_dir=skills_dir) if skill_state.get("install_path") else {}
         baseline["approved"][skill_name] = {
             "tree_sha256": skill_state["tree_sha256"],
             "approved_at": iso_utc_now(),

@@ -1,6 +1,6 @@
 ---
-name: openclaw-skills-audit
-version: 1.4.0
+name: Skills Audit
+version: 1.5.0
 description: Security audit + append-only logging + monitoring for OpenClaw skills (file-level diff, baseline approval, SHA-256 integrity).
 ---
 
@@ -30,17 +30,25 @@ A security-oriented skill for managing OpenClaw skills safely, with five core ca
 
 ### 1) Threat Scanning (Static Risk Analysis)
 
-`skills_audit.py` performs static inspection of installed skill directories:
+`skills_audit.py` performs static inspection of installed skill directories. If a QianXin token is configured, it also queries QianXin SafeSkill by the **stable MD5 of the whole `workspace/skills` bundle** instead of uploading the bundle itself:
 
 - **Network indicators**: URLs/domains, `curl/wget/requests` usage
 - **Dangerous commands**: `curl|sh`, `wget|bash`, `eval`, dynamic exec, base64 pipes
 - **Suspicious behavior**: persistence (cron/systemd), sensitive paths (`~/.ssh`, `~/.aws`, `/etc`)
+- **Optional QianXin intel**: stable MD5 lookup for the full `workspace/skills` bundle using a user-supplied token
 
 Output fields:
 - `risk.level`: `low | medium | high | extreme`
 - `risk.decision`: `allow | allow_with_caution | require_sandbox | deny`
 - `risk.risk_signals[]`: evidence (file + snippet)
 - `risk.network.domains[]`: extracted domains
+- `risk.source`: `local` or `qianxin-md5`
+
+QianXin config:
+- Config file: `config/qianxin.json`
+- `token` defaults to empty
+- Users should fill in their own token after download
+- If token is empty or the query fails, the scan automatically falls back to local static analysis
 
 ### 2) Audit Logging (Append-only NDJSON)
 
