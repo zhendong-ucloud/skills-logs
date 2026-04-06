@@ -73,7 +73,7 @@
     "result": {
       "level": "low|medium|high|extreme",
       "decision": "allow|allow_with_caution|require_sandbox|deny",
-      "reason": "基于危险函数与功能语义综合判断"
+      "reason": "以语义意图为主判维度，结合能力风险综合判断"
     }
   },
 

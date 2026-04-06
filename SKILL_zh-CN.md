@@ -105,7 +105,7 @@ git -C ~/.openclaw/skills-audit/snapshots log --oneline
 
 - **危险函数分析**：识别 `eval`、`exec`、`os.system`、`subprocess + shell=True`、`curl|sh`、`wget|bash` 等高风险模式
 - **功能分析**：识别该 skill 是否具备网络访问、文件系统修改、进程执行、定时任务、git 操作、配置处理等能力
-- **综合结果**：将“执行能力风险”和“恶意意图风险”分开评估，再给出 `level / decision / reason`
+- **综合结果**：将“执行能力风险”和“恶意意图风险”分开评估，并以“语义意图”作为更重要的主判维度，再给出 `level / decision / reason`
 
 说明：
 - 当前实现为**本地大模型风格语义启发式分析**，不依赖外部模型 API
@@ -115,6 +115,7 @@ git -C ~/.openclaw/skills-audit/snapshots log --oneline
 - 风险规则扫描已区分命中上下文：`real_execution / rule_sample / doc_example / config_sample`
 - 对 `skills_audit.py` 本身，语义检测与规则扫描都会优先识别真实执行路径，而不是把模式字符串表本身当作高危执行行为
 - 语义检测会区分“有执行能力”与“有恶意意图”：前者不等于恶意，避免审计工具因具备正常工程能力而被过度打高
+- 对 `subprocess.run([...], shell=False)`、固定 argv、本地受控命令调用会按“工程能力”处理，而不是直接判成高恶意倾向
 - 结果会作为日志模板中的独立字段保存，便于后续接入真正的大模型服务或做前端展示
 
 ### 5）基线审核机制

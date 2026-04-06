@@ -618,17 +618,35 @@ def _severity_rank(level: str) -> int:
 def _semantic_real_execution_signals(rel: str, text: str, shell_markers: list[str]) -> list[dict]:
     signals = []
 
-    # Python-focused execution paths: only count real callable usage, not pattern tables.
-    exec_checks = [
-        ("subprocess_shell", "high", ["subprocess.run(", "subprocess.Popen(", "subprocess.call("]),
+    # Distinguish controlled local execution from risky shell/dynamic execution.
+    controlled_subprocess_needles = [
+        "subprocess.run(argv",
+        "subprocess.run(argv,",
+        "subprocess.run([",
+        "capture_output=True",
+        "text=True",
+    ]
+    risky_exec_checks = [
+        ("subprocess_shell", "high", ["shell=True", "subprocess.Popen(", "subprocess.call("]),
         ("os_system", "high", ["os.system("]),
         ("network_fetch", "medium", ["urlopen(", "Request(", "requests.get(", "requests.post("]),
         ("file_write", "medium", ["write_text(", ".open(\"a\"", ".open(\"w\"", "open(\"a\"", "open(\"w\""]),
     ]
 
-    for name, severity, needles in exec_checks:
+    if "subprocess.run(" in text:
+        controlled = any(n in text for n in controlled_subprocess_needles) and "shell=True" not in text
+        signals.append({
+            "name": "subprocess_controlled" if controlled else "subprocess_shell",
+            "severity": "medium" if controlled else "high",
+            "file": rel,
+            "snippet": "subprocess.run(",
+        })
+
+    for name, severity, needles in risky_exec_checks:
         for needle in needles:
             if needle in text:
+                if needle == "subprocess.Popen(" and "shell=True" not in text:
+                    continue
                 signals.append({
                     "name": name,
                     "severity": severity,
@@ -683,7 +701,7 @@ def semantic_analyze_skill(skill_dir: Path) -> dict:
                                 "file": rel,
                                 "snippet": needle,
                             })
-                            if severity in {"high", "extreme"}:
+                            if severity in {"high", "extreme"} and name not in {"subprocess_controlled", "network_fetch", "file_write"}:
                                 malicious_indicators.append({
                                     "name": name,
                                     "severity": severity,
@@ -720,10 +738,13 @@ def semantic_analyze_skill(skill_dir: Path) -> dict:
     elif any(s["severity"] == "medium" for s in malicious_indicators):
         intent_risk = "medium"
 
+    # Intent is the primary dimension. Capability is secondary unless intent is absent.
     if intent_risk == "extreme":
         level = "extreme"
     elif intent_risk == "high":
         level = "high"
+    elif intent_risk == "medium":
+        level = "medium"
     else:
         level = capability_risk
 
@@ -737,7 +758,7 @@ def semantic_analyze_skill(skill_dir: Path) -> dict:
     danger_summary = "未检测到明显危险函数" if not dangerous_signals else f"检测到 {len(dangerous_signals)} 个潜在危险函数/模式"
     capability_summary = "未识别出明显功能特征" if not capability_list else f"识别到功能标签：{', '.join(capability_list)}"
     reason = (
-        f"综合能力风险={capability_risk}，恶意倾向风险={intent_risk}；"
+        f"以语义意图为主判维度：恶意倾向风险={intent_risk}，能力风险={capability_risk}；"
         f"danger={len(dangerous_signals)}，malicious={len(malicious_indicators)}，"
         f"capabilities={','.join(capability_list) or 'none'}"
     )
