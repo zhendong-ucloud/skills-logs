@@ -77,5 +77,6 @@
       "needles": ["json.load(", "yaml", "toml", ".env", "config/"]
     }
   ],
-  "shell_markers": ["curl | sh", "curl|sh", "wget | bash", "wget|bash", "base64 -d"]
+  "shell_markers": ["curl | sh", "curl|sh", "wget | bash", "wget|bash", "base64 -d"],
+  "medium_shell_markers": ["base64 -d"]
 }
