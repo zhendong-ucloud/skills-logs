@@ -1,6 +1,6 @@
 ---
 name: Skills Audit
-version: 1.5.1
+version: 1.5.2
 description: Security audit + append-only logging + monitoring for OpenClaw skills (file-level diff, baseline approval, SHA-256 integrity).
 ---
 
