@@ -630,9 +630,14 @@ def semantic_analyze_skill(skill_dir: Path) -> dict:
     capability_summary = "未识别出明显功能特征" if not capability_list else f"识别到功能标签：{', '.join(capability_list)}"
     reason = f"基于危险函数/模式与功能语义综合判断：danger={len(dangerous_signals)}，capabilities={','.join(capability_list) or 'none'}"
 
+    if capability_list or dangerous_signals:
+        status = "ok"
+    else:
+        status = "ok"
+
     return {
         "engine": "local-llm-style-heuristic",
-        "status": "enabled",
+        "status": status,
         "dangerous_functions": {
             "summary": danger_summary,
             "signals": dangerous_signals,
@@ -859,6 +864,7 @@ def build_record(
     channel: str,
     risk: dict | None,
     semantic_analysis: dict | None = None,
+    semantic_analysis_required: bool = True,
     diff_info: dict | None = None,
     file_diff: dict | None = None,
     approved: bool = False,
@@ -894,7 +900,8 @@ def build_record(
     # risk
     rec["risk"] = risk
 
-    # semantic analysis
+    # semantic analysis (mandatory)
+    rec["semantic_analysis_required"] = semantic_analysis_required
     rec["semantic_analysis"] = semantic_analysis
 
     # diff (v2.0)
@@ -997,6 +1004,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
         approved = is_approved(baseline, k, entry["tree_sha256"])
         risk = scan_risk(Path(entry["install_path"]), risk_rules, context_profiles, workspace_skills_dir=skills_dir)
         semantic_analysis = semantic_analyze_skill(Path(entry["install_path"]))
+        if not semantic_analysis or not isinstance(semantic_analysis, dict) or not semantic_analysis.get("result"):
+            raise RuntimeError(f"semantic analysis is mandatory but missing for skill: {k}")
         rec = build_record(
             template,
             action="scan-detected",
@@ -1011,6 +1020,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             channel=args.channel,
             risk=risk,
             semantic_analysis=semantic_analysis,
+            semantic_analysis_required=True,
             diff_info=diff_info,
             approved=approved,
         )
@@ -1022,6 +1032,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
         approved = False
         risk = scan_risk(Path(entry["install_path"]), risk_rules, context_profiles, workspace_skills_dir=skills_dir)
         semantic_analysis = semantic_analyze_skill(Path(entry["install_path"]))
+        if not semantic_analysis or not isinstance(semantic_analysis, dict) or not semantic_analysis.get("result"):
+            raise RuntimeError(f"semantic analysis is mandatory but missing for skill: {k}")
         rec = build_record(
             template,
             action="scan-detected",
@@ -1036,6 +1048,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             channel=args.channel,
             risk=risk,
             semantic_analysis=semantic_analysis,
+            semantic_analysis_required=True,
             diff_info=diff_info,
             file_diff=file_diffs.get(k),
             approved=approved,
@@ -1063,6 +1076,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             channel=args.channel,
             risk=None,
             semantic_analysis=None,
+            semantic_analysis_required=False,
             diff_info=diff_info,
             approved=False,
         )

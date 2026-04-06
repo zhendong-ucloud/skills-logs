@@ -109,6 +109,8 @@ git -C ~/.openclaw/skills-audit/snapshots log --oneline
 
 说明：
 - 当前实现为**本地大模型风格语义启发式分析**，不依赖外部模型 API
+- 这是 **硬性规则**：凡是新增或变更的 skill，在 `skills_audit.py scan` 流程中都必须执行语义检测
+- 若 `semantic_analysis` 缺失、为空或无法生成结果，则该次扫描应视为失败，而不是静默跳过
 - 结果会作为日志模板中的独立字段保存，便于后续接入真正的大模型服务或做前端展示
 
 ### 5）基线审核机制

@@ -44,9 +44,11 @@
     }
   },
 
+  "semantic_analysis_required": true,
+
   "semantic_analysis": {
     "engine": "local-llm-style-heuristic",
-    "status": "enabled",
+    "status": "required",
     "dangerous_functions": {
       "summary": "检测到潜在危险函数/模式若干",
       "signals": [

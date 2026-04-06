@@ -107,6 +107,8 @@ Each scan now also produces a `semantic_analysis` field in the audit log:
 
 Notes:
 - The current implementation is a **local LLM-style heuristic analysis**, with no external model dependency
+- This is a **mandatory rule**: every added or changed skill must go through semantic analysis during `skills_audit.py scan`
+- If `semantic_analysis` is missing or cannot produce a result, the scan should fail instead of silently skipping it
 - The field is designed to be forward-compatible with a real LLM-backed semantic scanner later
 
 ### 5) Baseline Approval Mechanism
