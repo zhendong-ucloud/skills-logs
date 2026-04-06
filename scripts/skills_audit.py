@@ -542,6 +542,113 @@ def build_file_manifest(skill_dir: Path) -> dict[str, str]:
     return manifest
 
 
+# ---------------------------------------------------------------------------
+# Semantic analysis (LLM-style heuristic)
+# ---------------------------------------------------------------------------
+
+SEMANTIC_DANGEROUS_PATTERNS = [
+    ("eval", "high", ["eval(", "eval "] ),
+    ("exec", "high", ["exec(", "exec "] ),
+    ("subprocess_shell", "high", ["shell=True", "subprocess.Popen(", "subprocess.run("]),
+    ("os_system", "high", ["os.system("]),
+    ("curl_pipe_shell", "extreme", ["curl | sh", "curl|sh", "wget | bash", "wget|bash"]),
+    ("base64_exec", "extreme", ["base64 -d", "| bash", "| sh"]),
+    ("network_fetch", "medium", ["requests.get(", "requests.post(", "urlopen(", "http://", "https://"]),
+    ("file_write", "medium", ["write_text(", "open(", '"w"', "'w'", '"a"', "'a'"]),
+    ("cron_systemd", "high", ["crontab", "systemctl", "/etc/systemd", "cron."]),
+    ("sensitive_path", "high", ["~/.ssh", "~/.aws", "/etc/passwd", "authorized_keys"]),
+]
+
+SEMANTIC_CAPABILITY_PATTERNS = [
+    ("network", ["requests.", "urlopen(", "http://", "https://", "socket", "curl ", "wget "]),
+    ("filesystem", ["open(", "write_text(", "mkdir(", "unlink(", "rename(", "shutil."]),
+    ("process", ["subprocess.", "os.system(", "exec(", "eval("]),
+    ("cron", ["crontab", "cron", "schedule", "systemd", "timer"]),
+    ("git", ["git ", "git-", "rev-parse", "diff --git"]),
+    ("config", ["json.load(", "yaml", "toml", ".env", "config/"]),
+]
+
+
+def _severity_rank(level: str) -> int:
+    return {"low": 1, "medium": 2, "high": 3, "extreme": 4}.get(level, 1)
+
+
+def semantic_analyze_skill(skill_dir: Path) -> dict:
+    dangerous_signals = []
+    capability_tags: set[str] = set()
+
+    for p in list_files(skill_dir):
+        if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".zip", ".tar", ".gz", ".bin"}:
+            continue
+        if p.stat().st_size > 1_500_000:
+            continue
+        text = safe_read_text(p)
+        if not text:
+            continue
+        rel = str(p.relative_to(skill_dir))
+
+        for name, severity, needles in SEMANTIC_DANGEROUS_PATTERNS:
+            for needle in needles:
+                if needle in text:
+                    dangerous_signals.append({
+                        "name": name,
+                        "severity": severity,
+                        "file": rel,
+                        "snippet": needle,
+                    })
+                    break
+
+        for tag, needles in SEMANTIC_CAPABILITY_PATTERNS:
+            if any(needle in text for needle in needles):
+                capability_tags.add(tag)
+
+    dangerous_signals = sorted(
+        dangerous_signals,
+        key=lambda x: (_severity_rank(x.get("severity", "low")) * -1, x.get("file", ""), x.get("name", ""))
+    )[:50]
+    capability_list = sorted(capability_tags)
+
+    level = "low"
+    if any(s["severity"] == "extreme" for s in dangerous_signals):
+        level = "extreme"
+    elif any(s["severity"] == "high" for s in dangerous_signals):
+        level = "high"
+    elif any(s["severity"] == "medium" for s in dangerous_signals):
+        level = "medium"
+
+    if level == "low" and len(capability_list) >= 4:
+        level = "medium"
+
+    decision = {
+        "low": "allow",
+        "medium": "allow_with_caution",
+        "high": "require_sandbox",
+        "extreme": "deny",
+    }.get(level, "allow_with_caution")
+
+    danger_summary = "未检测到明显危险函数" if not dangerous_signals else f"检测到 {len(dangerous_signals)} 个潜在危险函数/模式"
+    capability_summary = "未识别出明显功能特征" if not capability_list else f"识别到功能标签：{', '.join(capability_list)}"
+    reason = f"基于危险函数/模式与功能语义综合判断：danger={len(dangerous_signals)}，capabilities={','.join(capability_list) or 'none'}"
+
+    return {
+        "engine": "local-llm-style-heuristic",
+        "status": "enabled",
+        "dangerous_functions": {
+            "summary": danger_summary,
+            "signals": dangerous_signals,
+        },
+        "capability_analysis": {
+            "summary": capability_summary,
+            "tags": capability_list,
+        },
+        "result": {
+            "level": level,
+            "decision": decision,
+            "reason": reason,
+        },
+    }
+
+
 def diff_file_manifests(
     prev_files: dict[str, str], now_files: dict[str, str]
 ) -> tuple[list[str], list[str], list[str]]:
@@ -751,6 +858,7 @@ def build_record(
     who: str,
     channel: str,
     risk: dict | None,
+    semantic_analysis: dict | None = None,
     diff_info: dict | None = None,
     file_diff: dict | None = None,
     approved: bool = False,
@@ -785,6 +893,9 @@ def build_record(
 
     # risk
     rec["risk"] = risk
+
+    # semantic analysis
+    rec["semantic_analysis"] = semantic_analysis
 
     # diff (v2.0)
     rec["diff"] = diff_info
@@ -885,6 +996,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         entry = now[k]
         approved = is_approved(baseline, k, entry["tree_sha256"])
         risk = scan_risk(Path(entry["install_path"]), risk_rules, context_profiles, workspace_skills_dir=skills_dir)
+        semantic_analysis = semantic_analyze_skill(Path(entry["install_path"]))
         rec = build_record(
             template,
             action="scan-detected",
@@ -898,6 +1010,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             who=args.who,
             channel=args.channel,
             risk=risk,
+            semantic_analysis=semantic_analysis,
             diff_info=diff_info,
             approved=approved,
         )
@@ -908,6 +1021,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         # Change breaks baseline
         approved = False
         risk = scan_risk(Path(entry["install_path"]), risk_rules, context_profiles, workspace_skills_dir=skills_dir)
+        semantic_analysis = semantic_analyze_skill(Path(entry["install_path"]))
         rec = build_record(
             template,
             action="scan-detected",
@@ -921,6 +1035,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             who=args.who,
             channel=args.channel,
             risk=risk,
+            semantic_analysis=semantic_analysis,
             diff_info=diff_info,
             file_diff=file_diffs.get(k),
             approved=approved,
@@ -947,6 +1062,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             who=args.who,
             channel=args.channel,
             risk=None,
+            semantic_analysis=None,
             diff_info=diff_info,
             approved=False,
         )

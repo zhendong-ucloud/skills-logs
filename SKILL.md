@@ -13,6 +13,7 @@ A security-oriented skill for managing OpenClaw skills safely, with five core ca
 3) **Skills monitoring & notifications** (push alerts on changes)
 4) **File-level diff + content diff** (git snapshots)
 5) **Baseline approval mechanism** (approved skills don't repeat-alert)
+6) **Semantic analysis** (dangerous functions + capability analysis)
 
 > This skill performs **static analysis only** — it never executes skill code.
 
@@ -95,6 +96,18 @@ git -C ~/.openclaw/skills-audit/snapshots diff HEAD~1 HEAD
 git -C ~/.openclaw/skills-audit/snapshots diff HEAD~1 HEAD -- skills/<skill-name>/
 git -C ~/.openclaw/skills-audit/snapshots log --oneline
 ```
+
+### 6) Semantic Analysis (Dangerous Functions + Capability Analysis)
+
+Each scan now also produces a `semantic_analysis` field in the audit log:
+
+- **Dangerous function analysis**: detects patterns such as `eval`, `exec`, `os.system`, `subprocess` with `shell=True`, `curl|sh`, and `wget|bash`
+- **Capability analysis**: infers whether the skill has network, filesystem, process execution, cron/scheduler, git, or config-handling capabilities
+- **Combined result**: emits `level / decision / reason` based on dangerous patterns plus functional semantics
+
+Notes:
+- The current implementation is a **local LLM-style heuristic analysis**, with no external model dependency
+- The field is designed to be forward-compatible with a real LLM-backed semantic scanner later
 
 ### 5) Baseline Approval Mechanism
 

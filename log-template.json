@@ -44,6 +44,31 @@
     }
   },
 
+  "semantic_analysis": {
+    "engine": "local-llm-style-heuristic",
+    "status": "enabled",
+    "dangerous_functions": {
+      "summary": "检测到潜在危险函数/模式若干",
+      "signals": [
+        {
+          "name": "eval",
+          "severity": "high",
+          "file": "scripts/install.sh",
+          "snippet": "eval \"$(curl ...)\""
+        }
+      ]
+    },
+    "capability_analysis": {
+      "summary": "该 skill 具备网络访问、文件写入与定时任务管理能力",
+      "tags": ["network", "filesystem", "cron"]
+    },
+    "result": {
+      "level": "low|medium|high|extreme",
+      "decision": "allow|allow_with_caution|require_sandbox|deny",
+      "reason": "基于危险函数与功能语义综合判断"
+    }
+  },
+
   "diff": {
     "commit": "a1b2c3d4e5f6",
     "parent_commit": "f6e5d4c3b2a1",

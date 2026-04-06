@@ -13,6 +13,7 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 3）**Skills 监控与变更提醒（可选推送）**
 4）**文件级 diff + content diff（git 快照）**
 5）**基线审核机制（已审核 skill 不重复报）**
+6）**大模型语义检测（危险函数 + 功能分析）**
 
 > 本 skill 只做**静态分析**，不会执行未知 skill 的代码。
 
@@ -97,6 +98,18 @@ git -C ~/.openclaw/skills-audit/snapshots diff HEAD~1 HEAD
 git -C ~/.openclaw/skills-audit/snapshots diff HEAD~1 HEAD -- skills/<skill-name>/
 git -C ~/.openclaw/skills-audit/snapshots log --oneline
 ```
+
+### 6）大模型语义检测（危险函数 + 功能分析）
+
+每次扫描时，会额外生成一份“语义检测”结果，并写入日志字段 `semantic_analysis`：
+
+- **危险函数分析**：识别 `eval`、`exec`、`os.system`、`subprocess + shell=True`、`curl|sh`、`wget|bash` 等高风险模式
+- **功能分析**：识别该 skill 是否具备网络访问、文件系统修改、进程执行、定时任务、git 操作、配置处理等能力
+- **综合结果**：基于“危险函数 + 功能标签”给出 `level / decision / reason`
+
+说明：
+- 当前实现为**本地大模型风格语义启发式分析**，不依赖外部模型 API
+- 结果会作为日志模板中的独立字段保存，便于后续接入真正的大模型服务或做前端展示
 
 ### 5）基线审核机制
 
