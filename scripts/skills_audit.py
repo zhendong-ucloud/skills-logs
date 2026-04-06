@@ -436,8 +436,9 @@ def scan_risk(
     for p in list_files(skill_dir):
         if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".zip", ".tar", ".gz", ".bin"}:
             continue
-        # Skip low-signal files that contain threat patterns by definition, not by intent
         rel = str(p.relative_to(skill_dir)).replace(os.sep, "/")
+        file_context = classify_file_context(skill_dir, p)
+        # Skip low-signal config/rule files from high-risk string scanning.
         if rel == "config/risk-rules.json" or rel.endswith("/risk-rules.json") or is_low_signal_file(skill_dir, p):
             continue
         if p.stat().st_size > 1_500_000:
@@ -449,10 +450,23 @@ def scan_risk(
         for rule_id, severity, needles in risk_rules:
             for n in needles:
                 if n in text:
+                    hit_context = "real_execution"
+                    effective_severity = severity
+                    if file_context != "code":
+                        hit_context = file_context
+                        if severity in {"high", "extreme"}:
+                            effective_severity = "medium"
+                    elif p.name == "skills_audit.py":
+                        quoted = f'"{n}"' in text or f"'{n}'" in text
+                        if quoted:
+                            hit_context = "rule_sample"
+                            if severity in {"high", "extreme"}:
+                                effective_severity = "medium"
                     findings.append(
                         {
                             "rule_id": rule_id,
-                            "severity": severity,
+                            "severity": effective_severity,
+                            "context": hit_context,
                             "evidence": {
                                 "file": str(p.relative_to(skill_dir)),
                                 "line": None,
@@ -586,6 +600,17 @@ def is_low_signal_file(skill_dir: Path, p: Path) -> bool:
     return rel in LOW_SIGNAL_FILES
 
 
+def classify_file_context(skill_dir: Path, p: Path) -> str:
+    rel = str(p.relative_to(skill_dir)).replace(os.sep, "/")
+    if rel in {"SKILL.md", "SKILL_zh-CN.md", "README.md", "scripts/README.md", "templates/README.md"}:
+        return "doc_example"
+    if rel.startswith("config/") or rel == "log-template.json":
+        return "config_sample"
+    if p.suffix.lower() in HIGH_CONFIDENCE_CODE_EXTS:
+        return "code"
+    return "other"
+
+
 def _severity_rank(level: str) -> int:
     return {"low": 1, "medium": 2, "high": 3, "extreme": 4}.get(level, 1)
 
@@ -613,12 +638,13 @@ def _semantic_real_execution_signals(rel: str, text: str, shell_markers: list[st
                 break
 
     # Shell-pipe execution should only count when it appears as command content, not as a bare rule sample.
+    medium_markers = set(load_json(SEMANTIC_PATTERNS_PATH).get("medium_shell_markers", ["base64 -d"]))
     for marker in shell_markers:
         quoted = f'"{marker}"' in text or f"'{marker}'" in text
         if marker in text and not quoted:
             signals.append({
                 "name": "shell_payload_pattern",
-                "severity": "high" if marker != "base64 -d" else "medium",
+                "severity": "medium" if marker in medium_markers else "high",
                 "file": rel,
                 "snippet": marker,
             })

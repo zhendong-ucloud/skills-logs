@@ -25,6 +25,7 @@
       {
         "rule_id": "NET_DOMAIN",
         "severity": "medium",
+        "context": "real_execution|rule_sample|doc_example|config_sample",
         "evidence": {
           "file": "scripts/install.sh",
           "line": 12,
