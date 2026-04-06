@@ -6,7 +6,7 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 
 # Skills Audit（skills-audit）
 
-`skills-audit` 是一个偏安全与可观测性的 skill，帮助你更安全地管理 OpenClaw 的 skills，核心包含五项能力：
+`skills-audit` 是一个偏安全与可观测性的 skill，帮助你更安全地管理 OpenClaw 的 skills。该包**包含可执行的 Python 脚本**（并非只有指令文本），核心包含六项能力：
 
 1）**威胁扫描分析能力（静态）**
 2）**日志记录功能（自动生成并本地保存）**
@@ -15,14 +15,15 @@ description: 面向 OpenClaw Skills 的安全审计 + 追加写日志 + 变更�
 5）**基线审核机制（已审核 skill 不重复报）**
 6）**大模型语义检测（危险函数 + 功能分析）**
 
-> 本 skill 只做**静态分析**，不会执行未知 skill 的代码。
+> 本 skill 对**被审计的 skill**只做静态分析，**不会执行被审计 skill 本身的代码**。但审计工具自身会执行**本地受控命令/子进程**，例如 `git`、Python 辅助脚本，以及用于快照、diff、通知生成的受控本地进程调用。
 
 ---
 
 ## 环境要求
 
 - **Python ≥ 3.9**，无第三方依赖（仅使用标准库）
-- **git**（用于 content diff 快照）
+- **git**（必需，用于 content diff 快照与本地历史比对）
+- 具备正常本地 shell / 进程执行环境，供审计工具自身执行受控子进程
 - 依赖声明见 `scripts/requirements.txt`
 
 ---
