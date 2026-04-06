@@ -110,6 +110,7 @@ Notes:
 - This is a **mandatory rule**: every added or changed skill must go through semantic analysis during `skills_audit.py scan`
 - If `semantic_analysis` is missing or cannot produce a result, the scan should fail instead of silently skipping it
 - To reduce self-audit false positives, low-signal files such as rule configs, log templates, and skill docs are excluded from high-weight dangerous-function scoring
+- For `skills_audit.py` itself, semantic detection prioritizes real execution paths instead of treating the pattern-string tables as dangerous execution by default
 - The field is designed to be forward-compatible with a real LLM-backed semantic scanner later
 
 ### 5) Baseline Approval Mechanism

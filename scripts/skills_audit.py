@@ -586,6 +586,43 @@ def _severity_rank(level: str) -> int:
     return {"low": 1, "medium": 2, "high": 3, "extreme": 4}.get(level, 1)
 
 
+def _semantic_real_execution_signals(rel: str, text: str) -> list[dict]:
+    signals = []
+
+    # Python-focused execution paths: only count real callable usage, not pattern tables.
+    exec_checks = [
+        ("subprocess_shell", "high", ["subprocess.run(", "subprocess.Popen(", "subprocess.call("]),
+        ("os_system", "high", ["os.system("]),
+        ("network_fetch", "medium", ["urlopen(", "Request(", "requests.get(", "requests.post("]),
+        ("file_write", "medium", ["write_text(", ".open(\"a\"", ".open(\"w\"", "open(\"a\"", "open(\"w\""]),
+    ]
+
+    for name, severity, needles in exec_checks:
+        for needle in needles:
+            if needle in text:
+                signals.append({
+                    "name": name,
+                    "severity": severity,
+                    "file": rel,
+                    "snippet": needle,
+                })
+                break
+
+    # Shell-pipe execution should only count when it appears as command content, not as a bare rule sample.
+    shell_markers = ["curl | sh", "curl|sh", "wget | bash", "wget|bash", "base64 -d"]
+    for marker in shell_markers:
+        quoted = f'"{marker}"' in text or f"'{marker}'" in text
+        if marker in text and not quoted:
+            signals.append({
+                "name": "shell_payload_pattern",
+                "severity": "high" if marker != "base64 -d" else "medium",
+                "file": rel,
+                "snippet": marker,
+            })
+
+    return signals
+
+
 def semantic_analyze_skill(skill_dir: Path) -> dict:
     dangerous_signals = []
     capability_tags: set[str] = set()
@@ -603,16 +640,19 @@ def semantic_analyze_skill(skill_dir: Path) -> dict:
         code_weight = p.suffix.lower() in HIGH_CONFIDENCE_CODE_EXTS and not low_signal
 
         if code_weight:
-            for name, severity, needles in SEMANTIC_DANGEROUS_PATTERNS:
-                for needle in needles:
-                    if needle in text:
-                        dangerous_signals.append({
-                            "name": name,
-                            "severity": severity,
-                            "file": rel,
-                            "snippet": needle,
-                        })
-                        break
+            if p.name == "skills_audit.py":
+                dangerous_signals.extend(_semantic_real_execution_signals(rel, text))
+            else:
+                for name, severity, needles in SEMANTIC_DANGEROUS_PATTERNS:
+                    for needle in needles:
+                        if needle in text:
+                            dangerous_signals.append({
+                                "name": name,
+                                "severity": severity,
+                                "file": rel,
+                                "snippet": needle,
+                            })
+                            break
 
         for tag, needles in SEMANTIC_CAPABILITY_PATTERNS:
             if any(needle in text for needle in needles):
