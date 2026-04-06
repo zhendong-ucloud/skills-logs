@@ -65,6 +65,11 @@
       "summary": "该 skill 具备网络访问、文件写入与定时任务管理能力",
       "tags": ["network", "filesystem", "cron"]
     },
+    "intent_analysis": {
+      "summary": "未发现明显恶意意图",
+      "signals": [],
+      "risk": "low|medium|high|extreme"
+    },
     "result": {
       "level": "low|medium|high|extreme",
       "decision": "allow|allow_with_caution|require_sandbox|deny",

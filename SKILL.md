@@ -103,7 +103,7 @@ Each scan now also produces a `semantic_analysis` field in the audit log:
 
 - **Dangerous function analysis**: detects patterns such as `eval`, `exec`, `os.system`, `subprocess` with `shell=True`, `curl|sh`, and `wget|bash`
 - **Capability analysis**: infers whether the skill has network, filesystem, process execution, cron/scheduler, git, or config-handling capabilities
-- **Combined result**: emits `level / decision / reason` based on dangerous patterns plus functional semantics
+- **Combined result**: evaluates execution-capability risk and malicious-intent risk separately, then emits `level / decision / reason`
 
 Notes:
 - The current implementation is a **local LLM-style heuristic analysis**, with no external model dependency
@@ -112,6 +112,7 @@ Notes:
 - To reduce self-audit false positives, low-signal files such as rule configs, log templates, skill docs, and `config/semantic-patterns.json` are excluded from high-weight dangerous-function scoring
 - Risk-rule scanning now distinguishes hit contexts: `real_execution / rule_sample / doc_example / config_sample`
 - For `skills_audit.py` itself, semantic detection and risk scanning both prioritize real execution paths instead of treating the pattern-string tables as dangerous execution by default
+- Semantic analysis now separates execution capability from malicious intent, so normal engineering capabilities do not automatically imply a hostile result
 - The field is designed to be forward-compatible with a real LLM-backed semantic scanner later
 
 ### 5) Baseline Approval Mechanism

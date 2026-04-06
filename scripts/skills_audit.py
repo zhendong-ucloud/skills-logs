@@ -656,6 +656,7 @@ def semantic_analyze_skill(skill_dir: Path) -> dict:
     dangerous_patterns, capability_patterns, shell_markers = load_semantic_patterns()
     dangerous_signals = []
     capability_tags: set[str] = set()
+    malicious_indicators: list[dict] = []
 
     for p in list_files(skill_dir):
         if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".zip", ".tar", ".gz", ".bin"}:
@@ -682,6 +683,13 @@ def semantic_analyze_skill(skill_dir: Path) -> dict:
                                 "file": rel,
                                 "snippet": needle,
                             })
+                            if severity in {"high", "extreme"}:
+                                malicious_indicators.append({
+                                    "name": name,
+                                    "severity": severity,
+                                    "file": rel,
+                                    "snippet": needle,
+                                })
                             break
 
         for tag, needles in capability_patterns:
@@ -693,17 +701,31 @@ def semantic_analyze_skill(skill_dir: Path) -> dict:
         key=lambda x: (_severity_rank(x.get("severity", "low")) * -1, x.get("file", ""), x.get("name", ""))
     )[:50]
     capability_list = sorted(capability_tags)
+    malicious_indicators = sorted(
+        malicious_indicators,
+        key=lambda x: (_severity_rank(x.get("severity", "low")) * -1, x.get("file", ""), x.get("name", ""))
+    )[:20]
 
-    level = "low"
-    if any(s["severity"] == "extreme" for s in dangerous_signals):
+    capability_risk = "low"
+    if len(capability_list) >= 5:
+        capability_risk = "medium"
+    elif len(capability_list) >= 3:
+        capability_risk = "low"
+
+    intent_risk = "low"
+    if any(s["severity"] == "extreme" for s in malicious_indicators):
+        intent_risk = "extreme"
+    elif any(s["severity"] == "high" for s in malicious_indicators):
+        intent_risk = "high"
+    elif any(s["severity"] == "medium" for s in malicious_indicators):
+        intent_risk = "medium"
+
+    if intent_risk == "extreme":
         level = "extreme"
-    elif any(s["severity"] == "high" for s in dangerous_signals):
+    elif intent_risk == "high":
         level = "high"
-    elif any(s["severity"] == "medium" for s in dangerous_signals):
-        level = "medium"
-
-    if level == "low" and len(capability_list) >= 4:
-        level = "medium"
+    else:
+        level = capability_risk
 
     decision = {
         "low": "allow",
@@ -714,12 +736,13 @@ def semantic_analyze_skill(skill_dir: Path) -> dict:
 
     danger_summary = "未检测到明显危险函数" if not dangerous_signals else f"检测到 {len(dangerous_signals)} 个潜在危险函数/模式"
     capability_summary = "未识别出明显功能特征" if not capability_list else f"识别到功能标签：{', '.join(capability_list)}"
-    reason = f"基于危险函数/模式与功能语义综合判断：danger={len(dangerous_signals)}，capabilities={','.join(capability_list) or 'none'}"
+    reason = (
+        f"综合能力风险={capability_risk}，恶意倾向风险={intent_risk}；"
+        f"danger={len(dangerous_signals)}，malicious={len(malicious_indicators)}，"
+        f"capabilities={','.join(capability_list) or 'none'}"
+    )
 
-    if capability_list or dangerous_signals:
-        status = "ok"
-    else:
-        status = "ok"
+    status = "ok"
 
     return {
         "engine": "local-llm-style-heuristic",
@@ -731,6 +754,11 @@ def semantic_analyze_skill(skill_dir: Path) -> dict:
         "capability_analysis": {
             "summary": capability_summary,
             "tags": capability_list,
+        },
+        "intent_analysis": {
+            "summary": "未发现明显恶意意图" if not malicious_indicators else f"发现 {len(malicious_indicators)} 个高风险恶意倾向信号",
+            "signals": malicious_indicators,
+            "risk": intent_risk
         },
         "result": {
             "level": level,
